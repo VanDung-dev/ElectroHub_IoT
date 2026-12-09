@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đo khoảng cách · ESP32-S3</title>
+  <script src="app.js" defer></script>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Avenir Next", "Trebuchet MS", sans-serif;
+      background: #eef1ed;
+      color: #1f342b;
+    }
+
+    body {
+      margin: 0;
+      padding: clamp(1rem, 5vw, 4rem);
+    }
+
+    main {
+      max-width: 36rem;
+      margin-inline: auto;
+    }
+
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(1.55rem, 5vw, 2.35rem);
+    }
+
+    button {
+      padding: .7rem 1rem;
+      border: 0;
+      border-radius: .35rem;
+      background: #255442;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .6;
+      cursor: default;
+    }
+
+    #connection-status {
+      margin: .75rem 0 1.5rem;
+      min-height: 1.5em;
+    }
+
+    dl {
+      margin: 0;
+      border-top: 3px solid #255442;
+      background: #f9faf7;
+    }
+
+    dl > div {
+      display: flex;
+      justify-content: space-between;
+      gap: .65rem 1rem;
+      flex-wrap: wrap;
+      padding: .8rem 1rem;
+      border-bottom: 1px solid #d6ded5;
+    }
+
+    dl > div:first-child {
+      display: block;
+      padding-block: 1.05rem;
+    }
+
+    dd {
+      margin: 0;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #distance {
+      margin-top: .25rem;
+      font-size: clamp(1.55rem, 6vw, 2.9rem);
+      line-height: 1.2;
+    }
+
+    section + section {
+      margin-top: 2rem;
+    }
+
+    h2 {
+      margin: 0 0 .75rem;
+      font-size: 1.2rem;
+    }
+
+    fieldset {
+      display: grid;
+      gap: .75rem;
+      margin: 0;
+      padding: 1rem;
+      border: 1px solid #d6ded5;
+      background: #f9faf7;
+    }
+
+    fieldset label {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .4rem .75rem;
+    }
+
+    input[type="number"] {
+      box-sizing: border-box;
+      width: 6rem;
+      padding: .4rem;
+      border: 1px solid #64736b;
+      border-radius: .25rem;
+      color: inherit;
+      font: inherit;
+    }
+
+    #relay-code {
+      box-sizing: border-box;
+      display: block;
+      width: min(100%, 24rem);
+      margin: .35rem 0 .75rem;
+      padding: .5rem;
+      border: 1px solid #64736b;
+      border-radius: .25rem;
+      font: inherit;
+    }
+
+    fieldset button {
+      justify-self: start;
+      margin-top: .35rem;
+    }
+
+    #settings-help, #settings-status {
+      margin: .65rem 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Đo khoảng cách · ESP32-S3</h1>
+    <div id="phone-relay" hidden>
+      <label for="relay-code">Mã gửi dữ liệu từ Terminal trên Mac</label>
+      <input id="relay-code" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <p id="relay-status" role="status">Chưa gửi dữ liệu.</p>
+    </div>
+    <button id="connect" type="button">Kết nối Bluetooth</button>
+    <p id="connection-status" role="status">Chưa kết nối.</p>
+    <p id="phone-relay-link" hidden><a href="/?relay=iphone">Trang gửi số đo trên iPhone</a></p>
+
+    <section aria-labelledby="status-heading">
+      <h2 id="status-heading">Trạng thái hệ thống</h2>
+      <dl>
+        <div><dt>Khoảng cách</dt><dd id="distance">—</dd></div>
+        <div><dt>Cảnh báo</dt><dd id="system">—</dd></div>
+        <div><dt>Cảm biến VL53L1X</dt><dd id="sensor">—</dd></div>
+        <div><dt>Vùng khoảng cách</dt><dd id="zone">—</dd></div>
+        <div><dt>Đầu ra motor (GPIO4)</dt><dd id="motor-output">—</dd></div>
+        <div><dt>Mức rung (PWM)</dt><dd id="motor">—</dd></div>
+        <div><dt>Đầu ra còi (GPIO5)</dt><dd id="buzzer-output">—</dd></div>
+        <div><dt>Nút bấm (GPIO7)</dt><dd id="button-status">—</dd></div>
+      </dl>
+    </section>
+
+    <section id="distance-settings" aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Ngưỡng khoảng cách</h2>
+      <p id="settings-help">Khi lưu, ESP32 khởi động lại và cảnh báo trở về trạng thái tắt.</p>
+      <form id="settings-form" aria-describedby="settings-help">
+        <fieldset id="thresholds" aria-labelledby="settings-heading" disabled>
+          <label>Giới hạn cảnh báo (cm)
+            <input type="number" id="far-cm" min="4" max="400" required>
+          </label>
+          <label>Bắt đầu bíp nhanh (cm)
+            <input type="number" id="mid-cm" min="4" max="400" required>
+          </label>
+          <label>Bắt đầu rung (cm)
+            <input type="number" id="vibration-cm" min="4" max="400" required>
+          </label>
+          <label>Cảnh báo liên tục (cm)
+            <input type="number" id="near-cm" min="4" max="400" required>
+          </label>
+          <button type="submit">Lưu và khởi động lại</button>
+        </fieldset>
+      </form>
+      <p id="settings-status" role="status">Kết nối ESP32-S3 để đọc các ngưỡng đang dùng.</p>
+    </section>
+  </main>
+</body>
+</html>
