@@ -8,15 +8,12 @@
 #include "ble_telemetry.h"
 
 // =====================================================
-// ESP32-S3 + VL53L1X + HY-SR04 + TFT 1.8" ST7735 (128x160)
-// + 2 MOTOR RUNG + BUZZER THU DONG + 1 NUT NHAN
+// ESP32-S3 + VL53L1X + HY-SR04 + TFT ST7735 + MOTOR + BUZZER + NUT
 //
-// VL53L1X : SDA GPIO 8, SCL GPIO 9  -> CHIA XUONG DAT, do ho sau
-// HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> do vat can phia truoc
-// TFT     : SCK 12, SDA 11, A0 13, RESET 14, CS 10, VCC/LED 3V3
-// Motor   : 2 module chung GPIO 4
-// Buzzer  : GPIO 5
-// Nut nhan: GPIO 7 <-> GND (bam 1 lan MO, bam lan nua TAT)
+// VL53L1X : SDA 8, SCL 9, huong XUONG DAT -> DIEU KHIEN MOTOR + BUZZER
+// HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> CHI HIEN THI
+// TFT     : SCK 12, SDA 11, A0 13, RESET 14, CS 10
+// Motor   : GPIO 4 | Buzzer thu dong: GPIO 5 | Nut: GPIO 7 <-> GND
 // =====================================================
 
 #define SDA_PIN       8
@@ -24,12 +21,8 @@
 #define MOTOR_PIN     4
 #define BUZZER_PIN    5
 #define BUTTON_PIN    7
-
-// HY-SR04
 #define US_TRIG_PIN   15
 #define US_ECHO_PIN   16
-
-// TFT 1.8" SPI ST7735
 #define TFT_CS        10
 #define TFT_MOSI      11
 #define TFT_SCK       12
@@ -38,13 +31,10 @@
 
 DistanceSettings distanceSettings;
 
-const uint8_t MOTOR_MIN_POWER = 140;
-
-const uint32_t MOTOR_FREQ = 20000;
-const uint8_t  PWM_BITS   = 8;
-
-const uint8_t MOTOR_CHANNEL  = 0;
-const uint8_t BUZZER_CHANNEL = 4;
+const uint32_t MOTOR_FREQ     = 20000;
+const uint8_t  PWM_BITS       = 8;
+const uint8_t  MOTOR_CHANNEL  = 0;
+const uint8_t  BUZZER_CHANNEL = 4;
 
 const uint32_t SENSOR_PERIOD_MS    = 60;
 const uint32_t US_PERIOD_MS        = 80;
@@ -55,14 +45,13 @@ const uint32_t SENSOR_TIMEOUT_MS   = 500;
 const uint32_t US_PULSE_TIMEOUT_US = 12000; // ~200 cm
 const uint8_t  MAX_BAD_READS       = 4;
 
-// Muc do sau (cm) = so do - moc mat dat
-const float   DEPTH_L1 = 15.0f;  // bac thang: bao nhe
+// Do sau (cm) = so do VL53L1X - moc mat dat
+const float   DEPTH_L1 = 15.0f;
 const float   DEPTH_L2 = 40.0f;
 const float   DEPTH_L3 = 60.0f;
 const float   DEPTH_L4 = 80.0f;
-const float   DEPTH_L5 = 100.0f; // ho sau: bao lien tuc
-const uint8_t CAL_SAMPLES = 15;  // so mau lay moc mat dat
-const int     DROP_BASE   = 10;  // ma canh bao do sau: 11..15
+const float   DEPTH_L5 = 100.0f;
+const uint8_t CAL_SAMPLES = 15;
 
 struct DropPattern {
   uint16_t periodMs, onMs;
@@ -80,17 +69,17 @@ const DropPattern DROP_PATTERNS[] = {
 VL53L1X sensor;
 Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCK, TFT_RST);
 
-bool sensorReady = false;
-bool motorReady  = false;
-bool buzzerReady = false;
-bool tftReady    = false;
+bool sensorReady   = false;
+bool motorReady    = false;
+bool buzzerReady   = false;
+bool tftReady      = false;
+bool systemEnabled = true;  // tu bat khi cap nguon
+int  dropLevel     = 0;   // 0 = an toan, 1..5
+int  alarmLevel    = 0;   // muc dang phat ra motor/buzzer
+bool beepOn        = false;
 
-bool systemEnabled = false;
-int  dropLevel     = 0; // 0 = khong bao do sau, 1..5
-
-float tofDistanceCm = -1.0f; // Do sau (VL53L1X)
-float usDistanceCm  = -1.0f; // Vat can (HY-SR04)
-float distanceCm    = -1.0f; // Khoang cach vat can phia truoc
+float tofDistanceCm = -1.0f; // VL53L1X
+float usDistanceCm  = -1.0f; // HY-SR04
 
 float    groundCm       = -1.0f;
 float    calSum         = 0;
@@ -105,47 +94,23 @@ uint32_t lastUsMs           = 0;
 uint32_t lastDataMs         = 0;
 uint32_t lastFrameMs        = 0;
 uint32_t lastReportMs       = 0;
-uint32_t lastBeepMs         = 0;
-uint32_t beepStartedMs      = 0;
 uint32_t lastButtonChangeMs = 0;
 uint32_t lastToggleMs       = 0;
 
-bool beepOn            = false;
 bool buttonLastReading = HIGH;
 bool buttonStableState = HIGH;
 bool buttonPressedArm  = false;
 bool buttonChecked     = false;
 bool lastRangeValid    = false;
 
-int currentZone = -99;
-
-bool  prevDispEnabled = true;
-int   prevDispZone    = -99;
-float prevDispDist    = -999.0f;
-float prevDispTof     = -999.0f;
-float prevDispUs      = -999.0f;
-
-// -----------------------------------------------------
-// PWM: Arduino ESP32 Core 2.x / 3.x
-// -----------------------------------------------------
-bool setupMotorPWM(uint8_t pin, uint8_t channel) {
+// ---------------- PWM (Core 2.x / 3.x) ----------------
+bool setupMotorPWM() {
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-  (void)channel;
-  return ledcAttach(pin, MOTOR_FREQ, PWM_BITS);
+  return ledcAttach(MOTOR_PIN, MOTOR_FREQ, PWM_BITS);
 #else
-  if (ledcSetup(channel, MOTOR_FREQ, PWM_BITS) <= 0) return false;
-  ledcAttachPin(pin, channel);
+  if (ledcSetup(MOTOR_CHANNEL, MOTOR_FREQ, PWM_BITS) <= 0) return false;
+  ledcAttachPin(MOTOR_PIN, MOTOR_CHANNEL);
   return true;
-#endif
-}
-
-void writeMotorPWM(uint8_t pin, uint8_t channel, uint8_t duty) {
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-  (void)channel;
-  ledcWrite(pin, duty);
-#else
-  (void)pin;
-  ledcWrite(channel, duty);
 #endif
 }
 
@@ -159,9 +124,17 @@ bool setupBuzzerPWM() {
 #endif
 }
 
+void setMotors(uint8_t power) {
+  if (!motorReady) return;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(MOTOR_PIN, power);
+#else
+  ledcWrite(MOTOR_CHANNEL, power);
+#endif
+}
+
 void buzzerTone(uint32_t frequency) {
   if (!buzzerReady) return;
-
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
   if (frequency == 0) ledcWrite(BUZZER_PIN, 0);
   else ledcWriteTone(BUZZER_PIN, frequency);
@@ -171,23 +144,35 @@ void buzzerTone(uint32_t frequency) {
 #endif
 }
 
-void buzzerOff() {
-  buzzerTone(0);
-}
-
-void setMotors(uint8_t power) {
-  if (motorReady) writeMotorPWM(MOTOR_PIN, MOTOR_CHANNEL, power);
-}
-
 void stopAlarm() {
   setMotors(0);
-  buzzerOff();
+  buzzerTone(0);
   beepOn = false;
+  alarmLevel = 0;
 }
 
-// -----------------------------------------------------
-// TFT
-// -----------------------------------------------------
+// Motor va buzzer cung nhip
+void dropAlarm(int level) {
+  const DropPattern &p = DROP_PATTERNS[level - 1];
+
+  if (alarmLevel != level) {
+    stopAlarm();
+    alarmLevel = level;
+  }
+
+  bool on = millis() % p.periodMs < p.onMs;
+  setMotors(on ? p.power : 0);
+
+  if (on && !beepOn) {
+    buzzerTone(p.toneHz);
+    beepOn = true;
+  } else if (!on && beepOn) {
+    buzzerTone(0);
+    beepOn = false;
+  }
+}
+
+// ---------------- TFT ----------------
 void initTFT() {
   tft.initR(INITR_BLACKTAB);
   tft.setRotation(0);
@@ -200,115 +185,70 @@ void initTFT() {
   tft.print("DISTANCE RADAR");
 
   tft.drawFastHLine(0, 50, 128, ST77XX_WHITE);
-  tft.drawFastHLine(0, 108, 128, ST77XX_WHITE);
+  tft.drawFastHLine(0, 102, 128, ST77XX_WHITE);
 
   tft.setTextColor(ST77XX_CYAN);
-  tft.setCursor(6, 117);
-  tft.print("DO SAU :");
-  tft.setCursor(6, 136);
-  tft.print("VAT CAN:");
+  tft.setCursor(4, 55);
+  tft.print("DO SAU (VL53L1X)");
+  tft.setCursor(4, 110);
+  tft.print("VAT CAN (HY-SR04)");
 
   tftReady = true;
 }
 
-uint16_t getZoneColor(int zone, bool enabled) {
-  if (!enabled) return 0x7BEF;
-  switch (zone) {
-    case 15:
-    case 14:
-    case 3:  return ST77XX_RED;
-    case 13:
-    case 2:  return ST77XX_ORANGE;
-    case 12:
-    case 11:
-    case 1:  return ST77XX_YELLOW;
-    case 0:  return ST77XX_GREEN;
-    default: return ST77XX_WHITE;
-  }
+// Chi ve lai khi noi dung thay doi (tranh nhay man, tranh cham loop)
+void printLine(uint8_t id, int y, uint8_t size, uint16_t color, const char *text) {
+  static char shown[4][24];
+  if (strcmp(shown[id], text) == 0) return;
+  snprintf(shown[id], sizeof(shown[id]), "%s", text);
+
+  tft.setTextSize(size);
+  tft.setTextColor(color, ST77XX_BLACK);
+  tft.setCursor(4, y);
+  tft.printf(size == 2 ? "%-10s" : "%-20s", text);
 }
 
-void updateTFT(int zone) {
+void formatCm(char *buf, size_t len, float cm) {
+  if (cm < 0) snprintf(buf, len, "---");
+  else snprintf(buf, len, "%.1f cm", cm);
+}
+
+void updateTFT() {
   if (!tftReady) return;
-  if (systemEnabled && dropLevel > 0) zone = DROP_BASE + dropLevel;
 
-  if (systemEnabled != prevDispEnabled || zone != prevDispZone) {
-    tft.fillRect(0, 24, 128, 24, ST77XX_BLACK);
-    tft.setTextSize(2);
-    tft.setCursor(6, 28);
-    tft.setTextColor(getZoneColor(zone, systemEnabled));
+  const char *status = "AN TOAN";
+  uint16_t color = ST77XX_GREEN;
 
-    if (!systemEnabled)         tft.print("TAM DUNG");
-    else if (zone == 15)              tft.print("HO SAU!");
-    else if (zone == 3 || zone == 14) tft.print("NGUY HIEM");
-    else if (zone == 2 || zone == 13) tft.print("CANH BAO");
-    else if (zone == 1 || zone == 11 || zone == 12) tft.print("CHU Y");
-    else if (zone == 0)               tft.print("AN TOAN");
-    else                        tft.print("DANG DO");
+  if (!systemEnabled)      { status = "TAM DUNG";  color = 0x7BEF; }
+  else if (!sensorReady)   { status = "LOI ToF";   color = ST77XX_RED; }
+  else if (groundCm < 0)   { status = "LAY MOC";   color = ST77XX_WHITE; }
+  else if (dropLevel == 5) { status = "HO SAU!";   color = ST77XX_RED; }
+  else if (dropLevel == 4) { status = "NGUY HIEM"; color = ST77XX_RED; }
+  else if (dropLevel == 3) { status = "CANH BAO";  color = ST77XX_ORANGE; }
+  else if (dropLevel > 0)  { status = "CHU Y";     color = ST77XX_YELLOW; }
 
-    prevDispEnabled = systemEnabled;
-    prevDispZone = zone;
-    prevDispDist = -999.0f; // ve lai so theo mau moi
-  }
+  printLine(0, 28, 2, color, status);
 
-  if (fabsf(distanceCm - prevDispDist) >= 0.5f || (distanceCm < 0 && prevDispDist >= 0)) {
-    tft.fillRect(0, 54, 128, 50, ST77XX_BLACK);
-    tft.setTextColor(getZoneColor(zone, systemEnabled));
-    tft.setTextSize(3);
+  char buf[24];
+  formatCm(buf, sizeof(buf), tofDistanceCm);
+  printLine(1, 68, 2, ST77XX_WHITE, buf);
 
-    if (distanceCm < 0) {
-      tft.setCursor(26, 68);
-      tft.print("---");
-    } else {
-      tft.setCursor(8, 65);
-      if (distanceCm >= 100.0f) tft.printf("%.0f", distanceCm);
-      else tft.printf("%.1f", distanceCm);
-      tft.setTextSize(2);
-      tft.setCursor(96, 73);
-      tft.print("cm");
-    }
-    prevDispDist = distanceCm;
-  }
+  if (groundCm >= 0 && tofDistanceCm >= 0)
+    snprintf(buf, sizeof(buf), "Moc:%.0f Sau:%.0f", groundCm, tofDistanceCm - groundCm);
+  else
+    snprintf(buf, sizeof(buf), "Moc:--- Sau:---");
+  printLine(2, 89, 1, ST77XX_WHITE, buf);
 
-  if (fabsf(tofDistanceCm - prevDispTof) >= 0.5f || (tofDistanceCm < 0 && prevDispTof >= 0)) {
-    tft.fillRect(66, 115, 62, 14, ST77XX_BLACK);
-    tft.setTextSize(1);
-    tft.setTextColor(ST77XX_WHITE);
-    tft.setCursor(66, 117);
-    if (tofDistanceCm < 0) tft.print("---");
-    else tft.printf("%.1f cm", tofDistanceCm);
-    prevDispTof = tofDistanceCm;
-  }
-
-  if (fabsf(usDistanceCm - prevDispUs) >= 0.5f || (usDistanceCm < 0 && prevDispUs >= 0)) {
-    tft.fillRect(66, 134, 62, 14, ST77XX_BLACK);
-    tft.setTextSize(1);
-    tft.setTextColor(ST77XX_WHITE);
-    tft.setCursor(66, 136);
-    if (usDistanceCm < 0) tft.print("---");
-    else tft.printf("%.1f cm", usDistanceCm);
-    prevDispUs = usDistanceCm;
-  }
+  formatCm(buf, sizeof(buf), usDistanceCm);
+  printLine(3, 128, 2, ST77XX_WHITE, buf);
 }
 
-// -----------------------------------------------------
-// Vung canh bao vat can: 0 xa, 1 nhe, 2 gan, 3 rat gan
-// -----------------------------------------------------
-int getZone(float cm) {
-  if (cm < 0) return -1;
-  if (cm >= distanceSettings.farCm) return 0;
-  if (cm <= distanceSettings.nearCm) return 3;
-  if (cm >= distanceSettings.midCm) return 1;
-  return 2;
-}
-
-// -----------------------------------------------------
-// Phat hien ho sau
-// -----------------------------------------------------
+// ---------------- Phat hien ho sau ----------------
 void resetGroundCalibration() {
   groundCm = -1.0f;
   calSum = 0;
   calCount = 0;
-  lastCalFrameMs = lastFrameMs; // bo mau cu truoc khi bam nut
+  lastCalFrameMs = lastFrameMs;
   dropLevel = 0;
 }
 
@@ -321,7 +261,7 @@ int getDropLevel() {
       calSum += tofDistanceCm;
       if (++calCount >= CAL_SAMPLES) {
         groundCm = calSum / calCount;
-        Serial.printf("Ground: %.1f cm\n", groundCm);
+        Serial.printf("Moc mat dat: %.1f cm\n", groundCm);
       }
     }
     return 0;
@@ -338,29 +278,7 @@ int getDropLevel() {
   return 0;
 }
 
-void dropAlarm(int level) { // motor va buzzer cung nhip
-  const DropPattern &p = DROP_PATTERNS[level - 1];
-
-  if (currentZone != DROP_BASE + level) {
-    stopAlarm(); // doi muc: tat am cu truoc
-    currentZone = DROP_BASE + level;
-  }
-
-  bool on = millis() % p.periodMs < p.onMs;
-  setMotors(on ? p.power : 0);
-
-  if (on && !beepOn) {
-    buzzerTone(p.toneHz);
-    beepOn = true;
-  } else if (!on && beepOn) {
-    buzzerOff();
-    beepOn = false;
-  }
-}
-
-// -----------------------------------------------------
-// Nut nhan
-// -----------------------------------------------------
+// ---------------- Nut nhan ----------------
 void handleButton() {
   uint32_t now = millis();
   bool reading = digitalRead(BUTTON_PIN);
@@ -381,89 +299,19 @@ void handleButton() {
         lastToggleMs = now;
         buttonChecked = true;
         systemEnabled = !systemEnabled;
-        currentZone = -99;
         stopAlarm();
         resetGroundCalibration();
-
         Serial.println(systemEnabled ? "SYSTEM ON" : "SYSTEM OFF");
-        updateTFT(getZone(distanceCm));
+        updateTFT();
       }
     }
   }
 }
 
-// -----------------------------------------------------
-// Canh bao vat can
-// -----------------------------------------------------
-uint8_t getMotorPower(float cm) {
-  if (cm < 0 || cm > distanceSettings.vibrationCm) return 0;
-  if (cm <= distanceSettings.nearCm) return 255;
-
-  float r = (distanceSettings.vibrationCm - cm) /
-            (distanceSettings.vibrationCm - distanceSettings.nearCm);
-  r = constrain(r, 0.0f, 1.0f);
-  return (uint8_t)(MOTOR_MIN_POWER + r * (255 - MOTOR_MIN_POWER));
-}
-
-void updateAlarm(float cm) {
-  uint32_t now = millis();
-  int zone = getZone(cm);
-
-  if (!systemEnabled || zone <= 0) {
-    stopAlarm();
-    currentZone = zone;
-    return;
-  }
-
-  uint32_t beepInterval = 900;
-  uint32_t beepDuration = 100;
-  uint32_t beepFrequency = 1800;
-
-  if (zone == 2) {
-    float ratio = (distanceSettings.midCm - cm) /
-                  (distanceSettings.midCm - distanceSettings.nearCm);
-    ratio = constrain(ratio, 0.0f, 1.0f);
-
-    beepInterval = (uint32_t)(600.0f - ratio * 450.0f);
-    beepDuration = 80;
-    beepFrequency = (uint32_t)(1800.0f + ratio * 700.0f);
-  } else if (zone == 3) {
-    setMotors(255);
-    if (zone != currentZone) buzzerTone(2500);
-    beepOn = true;
-    currentZone = zone;
-    return;
-  }
-
-  setMotors(getMotorPower(cm));
-
-  if (zone != currentZone) {
-    buzzerOff();
-    beepOn = false;
-    lastBeepMs = now - beepInterval;
-    currentZone = zone;
-  }
-
-  if (beepOn) {
-    if (now - beepStartedMs >= beepDuration) {
-      buzzerOff();
-      beepOn = false;
-    }
-  } else if (now - lastBeepMs >= beepInterval) {
-    buzzerTone(beepFrequency);
-    beepOn = true;
-    beepStartedMs = now;
-    lastBeepMs = now;
-  }
-}
-
-// -----------------------------------------------------
-// Doc cam bien
-// -----------------------------------------------------
+// ---------------- Doc cam bien ----------------
 void readToF() {
   if (!sensorReady) return;
   uint32_t now = millis();
-
   if (now - lastSensorMs < SENSOR_PERIOD_MS) return;
 
   if (sensor.dataReady() && sensor.last_status == 0) {
@@ -471,15 +319,15 @@ void readToF() {
     lastDataMs = now;
 
     uint16_t distanceMm = sensor.read(false);
-
     const bool received = sensor.last_status == 0;
     if (received) lastFrameMs = now;
     lastRangeValid = received && sensor.ranging_data.range_status == VL53L1X::RangeValid;
-    if (!lastRangeValid) {
-      if (badReads < 255) badReads++;
-    } else {
+
+    if (lastRangeValid) {
       badReads = 0;
       tofDistanceCm = distanceMm / 10.0f;
+    } else if (badReads < 255) {
+      badReads++;
     }
   } else if (now - lastDataMs > SENSOR_TIMEOUT_MS) {
     lastDataMs = now;
@@ -512,22 +360,12 @@ void readUltrasonic() {
   }
 }
 
-void readDistance() {
-  readToF();
-  readUltrasonic();
-  distanceCm = usDistanceCm; // vat can phia truoc chi dung HY-SR04
-}
-
-// -----------------------------------------------------
-// Setup
-// -----------------------------------------------------
+// ---------------- Setup ----------------
 void setup() {
   Serial.begin(115200);
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 2000) delay(10);
-
-  Serial.println();
-  Serial.println("=== ESP32-S3 DISTANCE ALERT ===");
+  Serial.println("\n=== ESP32-S3 DISTANCE ALERT ===");
 
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   pinMode(US_TRIG_PIN, OUTPUT);
@@ -536,46 +374,45 @@ void setup() {
 
   initTFT();
 
-  Wire.begin(SDA_PIN, SCL_PIN);
-  Wire.setClock(400000);
-
-  motorReady  = setupMotorPWM(MOTOR_PIN, MOTOR_CHANNEL);
+  motorReady  = setupMotorPWM();
   buzzerReady = setupBuzzerPWM();
   stopAlarm();
+  Serial.printf("Motor  : %s\n", motorReady ? "OK" : "FAIL");
+  Serial.printf("Buzzer : %s\n", buzzerReady ? "OK" : "FAIL");
 
-  distanceSettings = loadDistanceSettings();
-  // Muc canh bao vat can (cm), ghi de gia tri da luu
+  // Tu kiem tra phan cung: rung + keu 0.4 giay
+  setMotors(220);
+  buzzerTone(1500);
+  delay(400);
+  stopAlarm();
+
+  distanceSettings = loadDistanceSettings(); // chi dung cho BLE
   distanceSettings.nearCm      = 40;
   distanceSettings.midCm       = 60;
   distanceSettings.vibrationCm = 80;
   distanceSettings.farCm       = 100;
 
-  Serial.printf("Motor  : %s\n", motorReady ? "OK" : "FAIL");
-  Serial.printf("Buzzer : %s\n", buzzerReady ? "OK" : "FAIL");
-
+  Wire.begin(SDA_PIN, SCL_PIN);
+  Wire.setClock(400000);
   sensor.setTimeout(500);
 
   if (!sensor.init()) {
-    Serial.println("ERROR: VL53L1X not detected! No depth detection.");
-    sensorReady = false;
+    Serial.println("LOI: khong tim thay VL53L1X!");
   } else {
     sensor.setDistanceMode(VL53L1X::Long);
     sensor.setMeasurementTimingBudget(50000);
     sensor.startContinuous(60);
-
     lastDataMs = millis();
     sensorReady = true;
     Serial.println("VL53L1X: OK");
   }
 
-  Serial.println("System initially OFF. Press button to start.");
   beginBleTelemetry(distanceSettings);
-  updateTFT(-1);
+  updateTFT();
+  Serial.println("He thong dang BAT. Giu yen cam bien de lay moc.");
 }
 
-// -----------------------------------------------------
-// Loop
-// -----------------------------------------------------
+// ---------------- Loop ----------------
 void loop() {
   if (bleRestartDue(millis())) {
     stopAlarm();
@@ -583,33 +420,24 @@ void loop() {
   }
 
   handleButton();
-  readDistance();
+  readToF();
+  readUltrasonic();
 
-  int level = systemEnabled ? getDropLevel() : 0;
-  // Bao do sau khi muc cua no >= muc vat can, neu khong thi bao vat can
-  dropLevel = (level >= getZone(distanceCm)) ? level : 0;
-
-  if (dropLevel > 0) {
-    dropAlarm(dropLevel);
-  } else if (systemEnabled && distanceCm >= 0) {
-    updateAlarm(distanceCm);
-  } else {
-    stopAlarm();
-    currentZone = -99;
-  }
+  // Motor + buzzer CHI phu thuoc VL53L1X
+  dropLevel = systemEnabled ? getDropLevel() : 0;
+  if (dropLevel > 0) dropAlarm(dropLevel);
+  else stopAlarm();
 
   uint32_t now = millis();
   if (now - lastReportMs < REPORT_PERIOD_MS) return;
   lastReportMs = now;
 
-  int zone = getZone(distanceCm);
-  uint8_t power = 0;
-  if (dropLevel > 0) power = DROP_PATTERNS[dropLevel - 1].power;
-  else if (systemEnabled) power = getMotorPower(distanceCm);
+  updateTFT();
 
-  updateTFT(zone);
-
-  bool anySensorOk = sensorReady || (usDistanceCm > 0);
+  uint8_t power = dropLevel > 0 ? DROP_PATTERNS[dropLevel - 1].power : 0;
+  const int zones[] = {0, 1, 1, 2, 2, 3};
+  bool tofFresh = sensorReady && lastFrameMs != 0 && now - lastFrameMs <= SENSOR_TIMEOUT_MS;
+  bool anySensorOk = sensorReady || usDistanceCm > 0;
 
   const TelemetryStatus status{
       systemEnabled,
@@ -617,12 +445,13 @@ void loop() {
       motorReady,
       buzzerReady,
       buttonChecked,
-      anySensorOk && ((sensorReady && lastFrameMs != 0 && now - lastFrameMs <= SENSOR_TIMEOUT_MS) || usDistanceCm > 0),
-      lastRangeValid || (usDistanceCm > 0),
+      tofFresh || usDistanceCm > 0,
+      lastRangeValid || usDistanceCm > 0,
   };
-  publishBleTelemetry(distanceCm, zone, motorReady ? power : 0, status);
+  publishBleTelemetry(usDistanceCm, zones[dropLevel], motorReady ? power : 0, status);
 
-  Serial.printf("System: %s | Depth: %.1f (ground %.1f) | Obstacle: %.1f | Drop level: %d | PWM: %u\n",
+  // -1.0 = khong doc duoc
+  Serial.printf("System: %s | VL53L1X: %.1f cm (moc %.1f) | HY-SR04: %.1f cm | Muc: %d | PWM: %u\n",
                 systemEnabled ? "ON" : "OFF", tofDistanceCm, groundCm, usDistanceCm,
                 dropLevel, power);
 }
