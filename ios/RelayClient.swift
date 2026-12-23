@@ -4,6 +4,7 @@ import Foundation
 
 final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     @Published private(set) var isRunning = false
+    @Published private(set) var isRelaying = false
     @Published private(set) var bluetoothStatus = "Chưa kết nối"
     @Published private(set) var macStatus = "Chưa gửi dữ liệu"
 
@@ -16,7 +17,12 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
     private var upload: URLSessionDataTask?
     private var uploadID: UUID?
 
-    func start(macAddress: String, relayToken: String) {
+    func start() {
+        isRunning = true
+        updateBluetoothState(central.state)
+    }
+
+    func startRelay(macAddress: String, relayToken: String) {
         let address = macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let macURL = URL(string: address),
               macURL.scheme == "https", macURL.host?.hasSuffix(".ts.net") == true,
@@ -35,16 +41,21 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
 
         endpoint = macURL.appendingPathComponent("api").appendingPathComponent("telemetry")
         token = code
-        isRunning = true
+        isRelaying = true
         macStatus = "Đang chờ gói đo từ ESP32-S3"
-        updateBluetoothState(central.state)
+    }
+
+    func stopRelay() {
+        isRelaying = false
+        endpoint = nil
+        token = ""
+        cancelUpload()
+        macStatus = "Đã dừng chuyển tiếp"
     }
 
     func stop() {
         isRunning = false
-        endpoint = nil
-        token = ""
-        cancelUpload()
+        if isRelaying { stopRelay() }
         central.stopScan()
         if let peripheral {
             peripheral.delegate = nil
@@ -52,7 +63,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
             self.peripheral = nil
         }
         bluetoothStatus = "Chưa kết nối"
-        macStatus = "Đã dừng chuyển tiếp"
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -64,7 +74,7 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
             peripheral?.delegate = nil
             peripheral = nil
             cancelUpload()
-            macStatus = "Đang chờ Bluetooth"
+            if isRelaying { macStatus = "Đang chờ Bluetooth" }
         }
 
         switch state {
@@ -113,7 +123,7 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         peripheral.delegate = nil
         self.peripheral = nil
         cancelUpload()
-        macStatus = "Đang chờ ESP32-S3 kết nối lại"
+        if isRelaying { macStatus = "Đang chờ ESP32-S3 kết nối lại" }
         updateBluetoothState(central.state)
     }
 

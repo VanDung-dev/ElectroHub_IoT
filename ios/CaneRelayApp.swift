@@ -18,35 +18,43 @@ struct RelayView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Mac trên Tailscale") {
+                Section("ESP32-S3 · Bluetooth") {
+                    LabeledContent("Trạng thái", value: relay.bluetoothStatus)
+                    Button(relay.isRunning ? "Ngắt kết nối" : "Kết nối ESP32-S3") {
+                        if relay.isRunning {
+                            relay.stop()
+                        } else {
+                            relay.start()
+                        }
+                    }
+                }
+
+                Section {
                     TextField("Địa chỉ HTTPS của Mac", text: $macAddress)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .disabled(relay.isRelaying)
                     SecureField("Mã gửi dữ liệu", text: $relayToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                }
-                .disabled(relay.isRunning)
-
-                Section("Kết nối") {
-                    LabeledContent("ESP32-S3", value: relay.bluetoothStatus)
-                    LabeledContent("Mac", value: relay.macStatus)
-                }
-
-                Section {
-                    Button(relay.isRunning ? "Dừng chuyển tiếp" : "Bắt đầu chuyển tiếp") {
-                        if relay.isRunning {
-                            relay.stop()
+                        .disabled(relay.isRelaying)
+                    LabeledContent("Trạng thái", value: relay.macStatus)
+                    Button(relay.isRelaying ? "Dừng gửi dữ liệu" : "Gửi dữ liệu về MacBook") {
+                        if relay.isRelaying {
+                            relay.stopRelay()
                         } else {
-                            relay.start(macAddress: macAddress, relayToken: relayToken)
+                            relay.startRelay(macAddress: macAddress, relayToken: relayToken)
                         }
                     }
+                    .disabled(!relay.isRunning)
+                } header: {
+                    Text("MacBook · Tailscale")
                 } footer: {
-                    Text("Giữ app mở và iPhone trong tầm Bluetooth của gậy khi chuyển tiếp.")
+                    Text("Bật Tailscale trên cả hai máy, nhập địa chỉ và mã phiên từ MacBook. Giữ app mở khi chuyển tiếp.")
                 }
             }
-            .navigationTitle("Chuyển tiếp số đo")
+            .navigationTitle("CaneRelay")
         }
         .onChange(of: relay.isRunning) { running in
             UIApplication.shared.isIdleTimerDisabled = running

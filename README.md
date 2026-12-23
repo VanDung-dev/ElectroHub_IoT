@@ -31,14 +31,14 @@ ESP32 phát BLE với tên **ESP32-S3**. Sau khi bật nguồn, nhấn nút vậ
 
 - Bật Tailscale trên Mac và iPhone. Cả hai dùng cùng tailnet, với quyền từ iPhone truy cập HTTPS của Mac. Bật **MagicDNS** và **HTTPS Certificates** trong phần DNS của tailnet. [Hướng dẫn Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 - Cài [Bluefy – Web BLE Browser](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055) trên iPhone.
-- Chuẩn bị Python 3 trên Mac để chạy `mac_relay.py`. Bộ nhận dùng thư viện chuẩn Python.
+- Chuẩn bị Python 3 trên Mac để chạy `main.py`. Bộ nhận dùng thư viện chuẩn Python.
 
 ### 2. Chạy bộ nhận trên Mac
 
 Trong Terminal thứ nhất, mở thư mục `IOT` và chạy:
 
    ```sh
-   python3 mac_relay.py
+   python3 main.py
    ```
 
 Bộ nhận lắng nghe ở `127.0.0.1:8765` và in **Mã gửi dữ liệu của phiên này**. Giữ Terminal mở và dùng mã 32 ký tự này để đăng ký gửi dữ liệu từ iPhone. Mỗi lần chạy lại bộ nhận sẽ có một mã mới.
@@ -71,7 +71,7 @@ Khi đổi máy hoặc tailnet, lấy tên máy và cổng từ kết quả lệ
 
 1. Bật Bluetooth và Tailscale trên iPhone. Đặt iPhone gần gậy. Nếu nRF Connect hoặc trang trên Mac đang kết nối trực tiếp với ESP32, bấm **Disconnect** hoặc **Ngắt kết nối** ở đó.
 2. Mở app **Bluefy** từ màn hình chính. Dán địa chỉ HTTPS của Mac với đuôi `/?relay=iphone` vào thanh địa chỉ **bên trong Bluefy**. [Hướng dẫn kết nối BLE trong Bluefy](https://bluefy.app/guide.html)
-3. Dán mã từ Terminal chạy `mac_relay.py` vào ô **Mã gửi dữ liệu từ Terminal trên Mac**. Bấm **Kết nối ESP32 và gửi về Mac**, cấp quyền Bluetooth và chọn **ESP32-S3**.
+3. Dán mã từ Terminal chạy `main.py` vào ô **Mã gửi dữ liệu từ Terminal trên Mac**. Bấm **Kết nối ESP32 và gửi về Mac**, cấp quyền Bluetooth và chọn **ESP32-S3**.
 4. Chờ trang báo **Mac đang nhận dữ liệu**. Giữ tab Bluefy mở và đặt iPhone trong tầm BLE của gậy khi chuyển tiếp.
 5. Mở [trang theo dõi trên Mac](http://127.0.0.1:8765/iphone). Di chuyển một vật trước cảm biến và kiểm tra số đo thay đổi trên Mac. Trang xóa số đo cũ khi bộ nhận không có gói mới trong 3 giây.
 
@@ -82,11 +82,17 @@ Khi đổi máy hoặc tailnet, lấy tên máy và cổng từ kết quả lệ
 | Nút **Kết nối ESP32 và gửi về Mac** bị mờ | Sao chép địa chỉ, mở Bluefy từ màn hình chính rồi dán vào thanh địa chỉ của Bluefy. Safari có thể mở trang theo dõi để kiểm tra đường mạng. |
 | iPhone chưa thấy ESP32-S3 | Cấp quyền Bluetooth cho Bluefy, đưa iPhone lại gần bo và ngắt phiên BLE đang mở trong nRF Connect hoặc Chrome trên Mac. Có thể dùng nRF Connect để quét thử, rồi ngắt trước khi mở Bluefy. |
 | iPhone không mở được địa chỉ `.ts.net` | Kiểm tra Tailscale đang kết nối trên cả hai máy và hai Terminal trên Mac vẫn chạy. Dùng `tailscale serve status --json` để xem cấu hình proxy, bao gồm phiên Serve đang chạy foreground. Nếu cần, kết nối lại Tailscale trên iPhone và mở trang `/iphone` trong Safari. |
-| Mac báo **Chưa có dữ liệu mới từ iPhone** | Kiểm tra Bluefy đã kết nối ESP32 và đang mở tab gửi số đo. Nếu trang báo sai mã, dán mã hiện tại từ Terminal chạy `mac_relay.py`. |
+| Mac báo **Chưa có dữ liệu mới từ iPhone** | Kiểm tra Bluefy đã kết nối ESP32 và đang mở tab gửi số đo. Nếu trang báo sai mã, dán mã hiện tại từ Terminal chạy `main.py`. |
 
 ### Dùng app CaneRelay
 
-App native cũng dùng chung bộ nhận trên Mac. Mở `ios/CaneRelay.xcodeproj` bằng Xcode, chọn team trong **Signing & Capabilities**, chọn iPhone thật chạy iOS 16 trở lên rồi bấm **Run**. Trong app, nhập địa chỉ HTTPS gốc của Mac và mã gửi dữ liệu, bấm **Bắt đầu chuyển tiếp** rồi giữ app mở.
+App native cũng dùng chung bộ nhận trên Mac. Sinh Xcode project từ thư mục gốc của dự án bằng XcodeGen:
+
+```sh
+xcodegen generate --spec ios/project.yml
+```
+
+Mở `ios/CaneRelay.xcodeproj` bằng Xcode, chọn team trong **Signing & Capabilities**, chọn iPhone thật chạy iOS 16 trở lên rồi bấm **Run**. Trong app, bấm **Kết nối ESP32-S3** và cấp quyền Bluetooth. Để chuyển tiếp, nhập địa chỉ HTTPS gốc của Mac cùng mã gửi dữ liệu, bấm **Gửi dữ liệu về MacBook** rồi giữ app mở.
 
 ## Kết nối Bluetooth trực tiếp từ Mac
 
