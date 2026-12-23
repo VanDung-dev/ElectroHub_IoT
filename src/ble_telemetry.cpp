@@ -52,19 +52,22 @@ uint16_t readU16(const std::string& bytes, size_t offset) {
          (static_cast<uint16_t>(static_cast<uint8_t>(bytes[offset + 1])) << 8);
 }
 
+void writeU16(uint8_t* bytes, uint16_t value) {
+  bytes[0] = static_cast<uint8_t>(value);
+  bytes[1] = static_cast<uint8_t>(value >> 8);
+}
+
+uint16_t distanceMm(float cm) {
+  return cm < 0 ? NO_DISTANCE : static_cast<uint16_t>(lroundf(cm * 10.0f));
+}
+
 class SettingsCallbacks : public BLECharacteristicCallbacks {
   SettingsResult result = IDLE;
 
   void onRead(BLECharacteristic* characteristic, esp_ble_gatts_cb_param_t*) override {
-    uint8_t bytes[9] = {result};
-    const uint16_t thresholds[] = {
-        reportedSettings.farCm, reportedSettings.midCm,
-        reportedSettings.vibrationCm, reportedSettings.nearCm,
-    };
-    for (size_t i = 0; i < 4; ++i) {
-      bytes[1 + i * 2] = static_cast<uint8_t>(thresholds[i]);
-      bytes[2 + i * 2] = static_cast<uint8_t>(thresholds[i] >> 8);
-    }
+    uint8_t bytes[5] = {result};
+    writeU16(bytes + 1, reportedSettings.depthCm);
+    writeU16(bytes + 3, reportedSettings.obstacleCm);
     characteristic->setValue(bytes, sizeof(bytes));
   }
 
@@ -72,14 +75,12 @@ class SettingsCallbacks : public BLECharacteristicCallbacks {
     if (restartPending.load()) return;
 
     const std::string bytes = characteristic->getValue();
-    if (bytes.size() != 8) {
+    if (bytes.size() != 4) {
       result = INVALID_SETTINGS;
       return;
     }
 
-    const DistanceSettings requested{
-        readU16(bytes, 0), readU16(bytes, 2), readU16(bytes, 4), readU16(bytes, 6),
-    };
+    const DistanceSettings requested{readU16(bytes, 0), readU16(bytes, 2)};
     if (!validDistanceSettings(requested)) {
       result = INVALID_SETTINGS;
       return;
@@ -89,7 +90,7 @@ class SettingsCallbacks : public BLECharacteristicCallbacks {
       return;
     }
 
-    // The browser reads this result after the GATT write has been acknowledged.
+    // The client reads this result before and after the device restarts.
     reportedSettings = requested;
     result = SAVED;
     restartRequestedAt = millis();
@@ -141,30 +142,39 @@ void beginBleTelemetry(const DistanceSettings& settings) {
   advertising->start();
 }
 
-void publishBleTelemetry(float distanceCm, int8_t zone, uint8_t motorPower,
+void publishBleTelemetry(float obstacleCm, float tofCm, float groundCm,
+                         const DistanceSettings& settings, uint8_t motorPower,
                          const TelemetryStatus& status) {
   if (!telemetryCharacteristic) return;
 
-  uint16_t distanceMm = distanceCm < 0
-      ? NO_DISTANCE
-      : static_cast<uint16_t>(lroundf(distanceCm * 10.0f));
   uint8_t flags = 0x80 |
       (status.systemEnabled ? 0x01 : 0) |
-      (status.sensorReady ? 0x02 : 0) |
+      ((status.sensorReady || obstacleCm > 0) ? 0x02 : 0) |
       (status.motorReady ? 0x04 : 0) |
       (status.buzzerReady ? 0x08 : 0) |
       (status.buttonChecked ? 0x10 : 0) |
-      (status.sensorReceiving ? 0x20 : 0) |
-      (status.lastRangeValid ? 0x40 : 0);
+      ((status.sensorReceiving || obstacleCm > 0) ? 0x20 : 0) |
+      ((status.lastRangeValid || obstacleCm > 0) ? 0x40 : 0);
 
-  // Distance (little-endian), status flags, signed zone, motor PWM.
-  uint8_t packet[] = {
-      static_cast<uint8_t>(distanceMm),
-      static_cast<uint8_t>(distanceMm >> 8),
-      flags,
-      static_cast<uint8_t>(zone),
-      motorPower,
-  };
+  const uint8_t sensorFlags = (status.sensorReady ? 0x01 : 0) |
+      (status.sensorReceiving ? 0x02 : 0) |
+      (status.lastRangeValid ? 0x04 : 0) |
+      (status.ultrasonicValid ? 0x08 : 0) |
+      (status.tftReady ? 0x10 : 0);
+
+  // Version 3 reports independent warning flags and the applied thresholds.
+  uint8_t packet[16] = {};
+  writeU16(packet, distanceMm(obstacleCm));
+  packet[2] = flags;
+  packet[3] = status.depthAlert || status.obstacleAlert ? 3 : 0;
+  packet[4] = motorPower;
+  packet[5] = 3;
+  writeU16(packet + 6, distanceMm(tofCm));
+  writeU16(packet + 8, distanceMm(groundCm));
+  packet[10] = (status.depthAlert ? 0x01 : 0) | (status.obstacleAlert ? 0x02 : 0);
+  packet[11] = sensorFlags;
+  writeU16(packet + 12, settings.depthCm);
+  writeU16(packet + 14, settings.obstacleCm);
   telemetryCharacteristic->setValue(packet, sizeof(packet));
   telemetryCharacteristic->notify();
 }

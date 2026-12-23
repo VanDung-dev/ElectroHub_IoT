@@ -3,10 +3,8 @@
 #include <stdint.h>
 
 struct DistanceSettings {
-  uint16_t farCm;
-  uint16_t midCm;
-  uint16_t vibrationCm;
-  uint16_t nearCm;
+  uint16_t depthCm;
+  uint16_t obstacleCm;
 };
 
 bool validDistanceSettings(const DistanceSettings& settings);

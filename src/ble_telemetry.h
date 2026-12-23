@@ -12,9 +12,14 @@ struct TelemetryStatus {
   bool buttonChecked;
   bool sensorReceiving;
   bool lastRangeValid;
+  bool ultrasonicValid;
+  bool tftReady;
+  bool depthAlert;
+  bool obstacleAlert;
 };
 
 void beginBleTelemetry(const DistanceSettings& settings);
-void publishBleTelemetry(float distanceCm, int8_t zone, uint8_t motorPower,
+void publishBleTelemetry(float obstacleCm, float tofCm, float groundCm,
+                         const DistanceSettings& settings, uint8_t motorPower,
                          const TelemetryStatus& status);
 bool bleRestartDue(uint32_t now);

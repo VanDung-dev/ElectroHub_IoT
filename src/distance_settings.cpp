@@ -4,16 +4,15 @@
 
 namespace {
 constexpr char NVS_NAMESPACE[] = "cane";
-constexpr char NVS_KEY[] = "distances_v1";
-constexpr DistanceSettings DEFAULT_SETTINGS{200, 150, 100, 50};
+constexpr char NVS_KEY[] = "alerts_v3";
+constexpr DistanceSettings DEFAULT_SETTINGS{15, 50};
 
-static_assert(sizeof(DistanceSettings) == 8, "Unexpected settings record size");
+static_assert(sizeof(DistanceSettings) == 4, "Unexpected settings record size");
 }  // namespace
 
 bool validDistanceSettings(const DistanceSettings& value) {
-  return value.nearCm >= 4 && value.nearCm < value.vibrationCm &&
-         value.vibrationCm < value.midCm && value.midCm < value.farCm &&
-         value.farCm <= 400;
+  return value.depthCm >= 4 && value.depthCm <= 400 &&
+         value.obstacleCm >= 4 && value.obstacleCm <= 200;
 }
 
 DistanceSettings loadDistanceSettings() {

@@ -10,8 +10,8 @@
 // =====================================================
 // ESP32-S3 + VL53L1X + HY-SR04 + TFT ST7735 + MOTOR + BUZZER + NUT
 //
-// VL53L1X : SDA 8, SCL 9, huong XUONG DAT -> DIEU KHIEN MOTOR + BUZZER
-// HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> CHI HIEN THI
+// VL53L1X : SDA 8, SCL 9, huong XUONG DAT -> MOTOR
+// HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> BUZZER
 // TFT     : SCK 12, SDA 11, A0 13, RESET 14, CS 10
 // Motor   : GPIO 4 | Buzzer thu dong: GPIO 5 | Nut: GPIO 7 <-> GND
 // =====================================================
@@ -46,25 +46,10 @@ const uint32_t US_PULSE_TIMEOUT_US = 12000; // ~200 cm
 const uint8_t  MAX_BAD_READS       = 4;
 
 // Do sau (cm) = so do VL53L1X - moc mat dat
-const float   DEPTH_L1 = 15.0f;
-const float   DEPTH_L2 = 40.0f;
-const float   DEPTH_L3 = 60.0f;
-const float   DEPTH_L4 = 80.0f;
-const float   DEPTH_L5 = 100.0f;
 const uint8_t CAL_SAMPLES = 15;
 
-struct DropPattern {
-  uint16_t periodMs, onMs;
-  uint8_t  power;
-  uint16_t toneHz;
-};
-const DropPattern DROP_PATTERNS[] = {
-  {1000, 100, 150,  600}, // muc 1: 15-40 cm
-  { 800, 120, 170,  700}, // muc 2: 40-60 cm
-  { 500, 120, 210,  800}, // muc 3: 60-80 cm
-  { 250, 120, 255,  900}, // muc 4: 80-100 cm
-  { 100, 100, 255, 1000}, // muc 5: >=100 cm / mat tin hieu (lien tuc)
-};
+const uint8_t MOTOR_ALERT_POWER = 255;
+const uint16_t OBSTACLE_TONE_HZ = 1000;
 
 VL53L1X sensor;
 Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCK, TFT_RST);
@@ -74,9 +59,8 @@ bool motorReady    = false;
 bool buzzerReady   = false;
 bool tftReady      = false;
 bool systemEnabled = true;  // tu bat khi cap nguon
-int  dropLevel     = 0;   // 0 = an toan, 1..5
-int  alarmLevel    = 0;   // muc dang phat ra motor/buzzer
-bool beepOn        = false;
+bool depthAlert    = false;
+bool obstacleAlert = false;
 
 float tofDistanceCm = -1.0f; // VL53L1X
 float usDistanceCm  = -1.0f; // HY-SR04
@@ -147,28 +131,18 @@ void buzzerTone(uint32_t frequency) {
 void stopAlarm() {
   setMotors(0);
   buzzerTone(0);
-  beepOn = false;
-  alarmLevel = 0;
+  depthAlert = false;
+  obstacleAlert = false;
 }
 
-// Motor va buzzer cung nhip
-void dropAlarm(int level) {
-  const DropPattern &p = DROP_PATTERNS[level - 1];
-
-  if (alarmLevel != level) {
-    stopAlarm();
-    alarmLevel = level;
+void updateAlarms(bool newDepthAlert, bool newObstacleAlert) {
+  if (newDepthAlert != depthAlert) {
+    depthAlert = newDepthAlert;
+    setMotors(depthAlert ? MOTOR_ALERT_POWER : 0);
   }
-
-  bool on = millis() % p.periodMs < p.onMs;
-  setMotors(on ? p.power : 0);
-
-  if (on && !beepOn) {
-    buzzerTone(p.toneHz);
-    beepOn = true;
-  } else if (!on && beepOn) {
-    buzzerTone(0);
-    beepOn = false;
+  if (newObstacleAlert != obstacleAlert) {
+    obstacleAlert = newObstacleAlert;
+    buzzerTone(obstacleAlert ? OBSTACLE_TONE_HZ : 0);
   }
 }
 
@@ -220,12 +194,11 @@ void updateTFT() {
   uint16_t color = ST77XX_GREEN;
 
   if (!systemEnabled)      { status = "TAM DUNG";  color = 0x7BEF; }
+  else if (depthAlert && obstacleAlert) { status = "CANH BAO"; color = ST77XX_RED; }
+  else if (depthAlert)     { status = "HO SAU!";   color = ST77XX_RED; }
+  else if (obstacleAlert)  { status = "VAT CAN!";  color = ST77XX_ORANGE; }
   else if (!sensorReady)   { status = "LOI ToF";   color = ST77XX_RED; }
   else if (groundCm < 0)   { status = "LAY MOC";   color = ST77XX_WHITE; }
-  else if (dropLevel == 5) { status = "HO SAU!";   color = ST77XX_RED; }
-  else if (dropLevel == 4) { status = "NGUY HIEM"; color = ST77XX_RED; }
-  else if (dropLevel == 3) { status = "CANH BAO";  color = ST77XX_ORANGE; }
-  else if (dropLevel > 0)  { status = "CHU Y";     color = ST77XX_YELLOW; }
 
   printLine(0, 28, 2, color, status);
 
@@ -249,11 +222,10 @@ void resetGroundCalibration() {
   calSum = 0;
   calCount = 0;
   lastCalFrameMs = lastFrameMs;
-  dropLevel = 0;
 }
 
-int getDropLevel() {
-  if (!sensorReady) return 0;
+bool depthWarning() {
+  if (!sensorReady) return false;
 
   if (groundCm < 0) { // dang lay moc mat dat
     if (lastRangeValid && lastFrameMs != lastCalFrameMs) {
@@ -264,18 +236,11 @@ int getDropLevel() {
         Serial.printf("Moc mat dat: %.1f cm\n", groundCm);
       }
     }
-    return 0;
+    return false;
   }
 
-  if (tofDistanceCm < 0) return 5; // mat tin hieu: coi nhu nguy hiem
-
-  float depth = tofDistanceCm - groundCm;
-  if (depth >= DEPTH_L5) return 5;
-  if (depth >= DEPTH_L4) return 4;
-  if (depth >= DEPTH_L3) return 3;
-  if (depth >= DEPTH_L2) return 2;
-  if (depth >= DEPTH_L1) return 1;
-  return 0;
+  if (tofDistanceCm < 0) return true; // mat tin hieu sau khi lay moc: canh bao rung
+  return tofDistanceCm - groundCm >= distanceSettings.depthCm;
 }
 
 // ---------------- Nut nhan ----------------
@@ -386,11 +351,7 @@ void setup() {
   delay(400);
   stopAlarm();
 
-  distanceSettings = loadDistanceSettings(); // chi dung cho BLE
-  distanceSettings.nearCm      = 40;
-  distanceSettings.midCm       = 60;
-  distanceSettings.vibrationCm = 80;
-  distanceSettings.farCm       = 100;
+  distanceSettings = loadDistanceSettings();
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
@@ -423,10 +384,11 @@ void loop() {
   readToF();
   readUltrasonic();
 
-  // Motor + buzzer CHI phu thuoc VL53L1X
-  dropLevel = systemEnabled ? getDropLevel() : 0;
-  if (dropLevel > 0) dropAlarm(dropLevel);
-  else stopAlarm();
+  const bool ultrasonicValid = usDistanceCm > 0 && usBadReads == 0;
+  const bool newDepthAlert = systemEnabled && depthWarning();
+  const bool newObstacleAlert = systemEnabled && ultrasonicValid &&
+                                usDistanceCm <= distanceSettings.obstacleCm;
+  updateAlarms(newDepthAlert, newObstacleAlert);
 
   uint32_t now = millis();
   if (now - lastReportMs < REPORT_PERIOD_MS) return;
@@ -434,24 +396,27 @@ void loop() {
 
   updateTFT();
 
-  uint8_t power = dropLevel > 0 ? DROP_PATTERNS[dropLevel - 1].power : 0;
-  const int zones[] = {0, 1, 1, 2, 2, 3};
+  uint8_t power = depthAlert && motorReady ? MOTOR_ALERT_POWER : 0;
   bool tofFresh = sensorReady && lastFrameMs != 0 && now - lastFrameMs <= SENSOR_TIMEOUT_MS;
-  bool anySensorOk = sensorReady || usDistanceCm > 0;
 
   const TelemetryStatus status{
       systemEnabled,
-      anySensorOk,
+      sensorReady,
       motorReady,
       buzzerReady,
       buttonChecked,
-      tofFresh || usDistanceCm > 0,
-      lastRangeValid || usDistanceCm > 0,
+      tofFresh,
+      lastRangeValid && tofFresh,
+      ultrasonicValid,
+      tftReady,
+      depthAlert,
+      obstacleAlert,
   };
-  publishBleTelemetry(usDistanceCm, zones[dropLevel], motorReady ? power : 0, status);
+  publishBleTelemetry(usDistanceCm, tofDistanceCm, groundCm, distanceSettings,
+                      power, status);
 
   // -1.0 = khong doc duoc
-  Serial.printf("System: %s | VL53L1X: %.1f cm (moc %.1f) | HY-SR04: %.1f cm | Muc: %d | PWM: %u\n",
+  Serial.printf("System: %s | VL53L1X: %.1f cm (moc %.1f) | HY-SR04: %.1f cm | Rung: %s | Coi: %s\n",
                 systemEnabled ? "ON" : "OFF", tofDistanceCm, groundCm, usDistanceCm,
-                dropLevel, power);
+                depthAlert ? "ON" : "OFF", obstacleAlert ? "ON" : "OFF");
 }
