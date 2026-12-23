@@ -5,4 +5,5 @@
 .vscode/ipch
 .idea/
 ios/CaneRelay.xcodeproj/
+/data/telemetry.sqlite3*
 build/
