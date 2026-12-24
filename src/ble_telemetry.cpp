@@ -144,6 +144,7 @@ void beginBleTelemetry(const DistanceSettings& settings) {
 
 void publishBleTelemetry(float obstacleCm, float tofCm, float groundCm,
                          const DistanceSettings& settings, uint8_t motorPower,
+                         int batteryPercent,
                          const TelemetryStatus& status) {
   if (!telemetryCharacteristic) return;
 
@@ -162,19 +163,22 @@ void publishBleTelemetry(float obstacleCm, float tofCm, float groundCm,
       (status.ultrasonicValid ? 0x08 : 0) |
       (status.tftReady ? 0x10 : 0);
 
-  // Version 3 reports independent warning flags and the applied thresholds.
-  uint8_t packet[16] = {};
+  // Version 4 appends battery percentage; 255 means unavailable.
+  uint8_t packet[17] = {};
   writeU16(packet, distanceMm(obstacleCm));
   packet[2] = flags;
   packet[3] = status.depthAlert || status.obstacleAlert ? 3 : 0;
   packet[4] = motorPower;
-  packet[5] = 3;
+  packet[5] = 4;
   writeU16(packet + 6, distanceMm(tofCm));
   writeU16(packet + 8, distanceMm(groundCm));
   packet[10] = (status.depthAlert ? 0x01 : 0) | (status.obstacleAlert ? 0x02 : 0);
   packet[11] = sensorFlags;
   writeU16(packet + 12, settings.depthCm);
   writeU16(packet + 14, settings.obstacleCm);
+  packet[16] = batteryPercent >= 0 && batteryPercent <= 100
+      ? static_cast<uint8_t>(batteryPercent)
+      : UINT8_MAX;
   telemetryCharacteristic->setValue(packet, sizeof(packet));
   telemetryCharacteristic->notify();
 }

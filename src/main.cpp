@@ -513,7 +513,7 @@ void loop() {
       obstacleAlert,
   };
   publishBleTelemetry(usDistanceCm, tofDistanceCm, groundCm, distanceSettings,
-                      power, status);
+                      power, batteryPercent, status);
 
   // -1.0 = khong doc duoc
   Serial.printf("System: %s | VL53L1X: %.1f cm | HY-SR04: %.1f cm | Rung: %s | Coi: %s\n",

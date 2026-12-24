@@ -21,5 +21,6 @@ struct TelemetryStatus {
 void beginBleTelemetry(const DistanceSettings& settings);
 void publishBleTelemetry(float obstacleCm, float tofCm, float groundCm,
                          const DistanceSettings& settings, uint8_t motorPower,
+                         int batteryPercent,
                          const TelemetryStatus& status);
 bool bleRestartDue(uint32_t now);
