@@ -199,12 +199,21 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
 
     func startRelay(macAddress: String) {
         let address = macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let macURL = URL(string: address),
+        let normalizedAddress: String
+        if address.lowercased().hasPrefix("https://") {
+            normalizedAddress = address
+        } else if address.contains("://") {
+            macStatus = "Dán tên máy .ts.net từ Tailscale; không cần nhập giao thức."
+            return
+        } else {
+            normalizedAddress = "https://\(address)"
+        }
+        guard let macURL = URL(string: normalizedAddress),
               macURL.scheme == "https", macURL.host?.hasSuffix(".ts.net") == true,
               macURL.user == nil, macURL.password == nil,
               macURL.query == nil, macURL.fragment == nil,
               macURL.path.isEmpty || macURL.path == "/" else {
-            macStatus = "Nhập địa chỉ HTTPS .ts.net của Mac do Tailscale Serve hiển thị."
+            macStatus = "Dán tên máy .ts.net của Mac từ Tailscale."
             return
         }
         endpoint = macURL.appendingPathComponent("api").appendingPathComponent("telemetry")

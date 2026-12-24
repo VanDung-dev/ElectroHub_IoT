@@ -72,7 +72,7 @@ private struct ConnectionPage: View {
                 }
 
                 Section {
-                    TextField("Địa chỉ HTTPS của Mac", text: $macAddress)
+                    TextField("Dán tên Mac từ Tailscale", text: $macAddress)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -89,7 +89,7 @@ private struct ConnectionPage: View {
                 } header: {
                     Text("MacBook · Tailscale")
                 } footer: {
-                    Text("Dùng cùng tài khoản Tailscale trên iPhone và MacBook khi gửi dữ liệu.")
+                    Text("Dán tên máy .ts.net từ Tailscale; app tự thêm HTTPS. iPhone và MacBook cần dùng cùng tài khoản Tailscale.")
                 }
             }
             .navigationTitle("Kết nối")
@@ -131,14 +131,14 @@ private struct InformationPage: View {
             Form {
                 if let reading {
                     Section("Độ sâu · VL53L1X") {
-                        LabeledContent("Độ sâu", value: distance(reading.tofValid ? reading.depthCm : nil))
-                        LabeledContent("Khoảng cách ToF", value: distance(reading.tofCm, valid: reading.tofValid))
-                        LabeledContent("Mốc mặt đất", value: distance(reading.groundCm))
+                        LabeledContent("Khoảng cách đo", value: distance(reading.tofValid ? reading.depthCm : nil))
+                        LabeledContent("Ngưỡng rung", value: threshold(reading.thresholds?.depthCm))
                         LabeledContent("Trạng thái cảm biến", value: reading.tofStatus)
                         LabeledContent("Cảnh báo rung", value: alertStatus(reading.depthAlert, enabled: reading.systemEnabled))
                     }
                     Section("Vật cản · HY-SR04") {
                         LabeledContent("Khoảng cách", value: distance(reading.obstacleCm, valid: reading.ultrasonicValid))
+                        LabeledContent("Ngưỡng còi", value: threshold(reading.thresholds?.obstacleCm))
                         LabeledContent("Trạng thái cảm biến", value: reading.ultrasonicValid.map { $0 ? "Đang đo" : "Không có vật cản hợp lệ" } ?? "—")
                         LabeledContent("Cảnh báo loa", value: alertStatus(reading.obstacleAlert, enabled: reading.systemEnabled))
                     }
@@ -147,7 +147,7 @@ private struct InformationPage: View {
                         LabeledContent("Motor", value: outputStatus(reading.motorReady))
                         LabeledContent("Loa", value: outputStatus(reading.buzzerReady))
                         LabeledContent("TFT", value: outputStatus(reading.tftReady))
-                        LabeledContent("Nút bấm", value: reading.buttonChecked ? "Đã ghi nhận" : "Chưa ghi nhận")
+                        LabeledContent("Pin", value: reading.batteryPercent.map { "\($0)%" } ?? "Chưa có dữ liệu")
                     }
                 } else {
                     Section("Thông số hiện tại") {
@@ -163,6 +163,10 @@ private struct InformationPage: View {
         guard let cm else { return "—" }
         let value = cm.formatted(.number.precision(.fractionLength(1))) + " cm"
         return valid == false ? value + " (mẫu cũ)" : value
+    }
+
+    private func threshold(_ cm: UInt16?) -> String {
+        cm.map { "\($0) cm" } ?? "Firmware cũ"
     }
 
     private func outputStatus(_ ready: Bool?) -> String {

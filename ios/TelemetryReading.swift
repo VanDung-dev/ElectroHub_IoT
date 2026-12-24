@@ -17,7 +17,9 @@ struct AlarmThresholds: Equatable {
 struct TelemetryReading {
     let obstacleCm: Double?
     let tofCm: Double?
-    let groundCm: Double?
+    private let groundCm: Double?
+    let thresholds: AlarmThresholds?
+    let batteryPercent: UInt8?
     private let flags: UInt8
     private let sensorFlags: UInt8?
     private let alarmFlags: UInt8?
@@ -27,18 +29,24 @@ struct TelemetryReading {
         let bytes = [UInt8](packet)
         let isVersion2 = bytes.count == 12 && bytes[5] == 2 && bytes[10] <= 5
         let isVersion3 = bytes.count == 16 && bytes[5] == 3 && bytes[10] <= 3
-        guard bytes.count == 5 || isVersion2 || isVersion3 else { return nil }
+        let isVersion4 = bytes.count == 17 && bytes[5] == 4 && bytes[10] <= 3 &&
+            (bytes[16] <= 100 || bytes[16] == 255)
+        guard bytes.count == 5 || isVersion2 || isVersion3 || isVersion4 else { return nil }
         guard bytes[3] <= 3 || bytes[3] == 255 else { return nil }
 
         obstacleCm = Self.distance(bytes, at: 0)
         flags = bytes[2]
-        tofCm = isVersion2 || isVersion3 ? Self.distance(bytes, at: 6) : nil
-        groundCm = isVersion2 || isVersion3 ? Self.distance(bytes, at: 8) : nil
-        alarmFlags = isVersion3 ? bytes[10] : nil
-        sensorFlags = isVersion2 || isVersion3 ? bytes[11] : nil
-        if isVersion3 {
+        tofCm = isVersion2 || isVersion3 || isVersion4 ? Self.distance(bytes, at: 6) : nil
+        groundCm = isVersion2 || isVersion3 || isVersion4 ? Self.distance(bytes, at: 8) : nil
+        alarmFlags = isVersion3 || isVersion4 ? bytes[10] : nil
+        sensorFlags = isVersion2 || isVersion3 || isVersion4 ? bytes[11] : nil
+        batteryPercent = isVersion4 && bytes[16] <= 100 ? bytes[16] : nil
+        if isVersion3 || isVersion4 {
             let values = AlarmThresholds(depthCm: Self.u16(bytes, at: 12), obstacleCm: Self.u16(bytes, at: 14))
             guard values.isValid else { return nil }
+            thresholds = values
+        } else {
+            thresholds = nil
         }
     }
 
