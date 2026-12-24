@@ -3,17 +3,21 @@
 #include <SPI.h>
 #include <VL53L1X.h>
 #include <Adafruit_GFX.h>
-#include <Adafruit_ST7735.h>
+#include <Adafruit_ST7789.h>
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
 
 #include "ble_telemetry.h"
 
 // =====================================================
-// ESP32-S3 + VL53L1X + HY-SR04 + TFT ST7735 + MOTOR + BUZZER + NUT
+// ESP32-S3 + VL53L1X + HY-SR04 + TFT ST7789 1.54" + MOTOR + BUZZER + NUT
 //
 // VL53L1X : SDA 8, SCL 9, huong XUONG DAT -> MOTOR
 // HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> BUZZER
-// TFT     : SCK 12, SDA 11, A0 13, RESET 14, CS 10
-// Motor   : GPIO 4 | Buzzer thu dong: GPIO 5 | Nut: GPIO 7 <-> GND
+// TFT     : SCL 12, SDA 11, DC 13, RES 14, CS 10 (neu co), BLK 6
+// Motor   : GPIO 4 | Buzzer thu dong: GPIO 5 | Nut: GPIO 7 <-> GND (bam: tat / bat may)
+// Pin     : BAT+ -> 100k -> GPIO 1 -> 100k -> GND (pin Li-ion/LiPo 1 cell)
 // =====================================================
 
 #define SDA_PIN       8
@@ -21,6 +25,7 @@
 #define MOTOR_PIN     4
 #define BUZZER_PIN    5
 #define BUTTON_PIN    7
+#define BAT_PIN       1
 #define US_TRIG_PIN   15
 #define US_ECHO_PIN   16
 #define TFT_CS        10
@@ -28,6 +33,9 @@
 #define TFT_SCK       12
 #define TFT_DC        13
 #define TFT_RST       14
+#define TFT_BLK       6   // den nen: chuyen tu 3V3 sang GPIO 6
+// Module KHONG co chan CS: doi TFT_CS thanh -1 va TFT_SPI_MODE thanh SPI_MODE3
+#define TFT_SPI_MODE  SPI_MODE0
 
 DistanceSettings distanceSettings;
 
@@ -45,14 +53,23 @@ const uint32_t SENSOR_TIMEOUT_MS   = 500;
 const uint32_t US_PULSE_TIMEOUT_US = 12000; // ~200 cm
 const uint8_t  MAX_BAD_READS       = 4;
 
-// Do sau (cm) = so do VL53L1X - moc mat dat
-const uint8_t CAL_SAMPLES = 15;
+// Khong lay moc: VL53L1X do tu 20 cm tro len la rung
+const float   DEPTH_ALERT_CM = 20.0f;    // khoang cach do duoc >= 20 cm: rung het muc
+const float   OBSTACLE_ALERT_CM = 30.0f; // vat can tu 30 cm tro xuong: coi keu
 
 const uint8_t MOTOR_ALERT_POWER = 255;
 const uint16_t OBSTACLE_TONE_HZ = 1000;
 
+// Pin: he so cau phan ap (100k + 100k = 2.0). Chinh neu lech so voi dong ho do
+const float    BAT_DIVIDER   = 2.0f;
+const uint32_t BAT_PERIOD_MS = 2000;
+
+float    batteryVolt    = -1.0f;
+int      batteryPercent = -1;     // -1 = khong doc duoc
+uint32_t lastBatMs      = 0;
+
 VL53L1X sensor;
-Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCK, TFT_RST);
+Adafruit_ST7789 tft = Adafruit_ST7789(&SPI, TFT_CS, TFT_DC, TFT_RST); // SPI phan cung
 
 bool sensorReady   = false;
 bool motorReady    = false;
@@ -65,10 +82,7 @@ bool obstacleAlert = false;
 float tofDistanceCm = -1.0f; // VL53L1X
 float usDistanceCm  = -1.0f; // HY-SR04
 
-float    groundCm       = -1.0f;
-float    calSum         = 0;
-uint8_t  calCount       = 0;
-uint32_t lastCalFrameMs = 0;
+const float groundCm = 0.0f; // khong dung moc (giu lai de gui BLE)
 
 uint8_t badReads   = 0;
 uint8_t usBadReads = 0;
@@ -84,7 +98,7 @@ uint32_t lastToggleMs       = 0;
 bool buttonLastReading = HIGH;
 bool buttonStableState = HIGH;
 bool buttonPressedArm  = false;
-bool buttonChecked     = false;
+RTC_DATA_ATTR bool buttonChecked = false; // giu lai khi ngu sau
 bool lastRangeValid    = false;
 
 // ---------------- PWM (Core 2.x / 3.x) ----------------
@@ -146,25 +160,54 @@ void updateAlarms(bool newDepthAlert, bool newObstacleAlert) {
   }
 }
 
+// ---------------- Pin ----------------
+int voltToPercent(float v) {
+  // Bang gan dung cho Li-ion/LiPo 1 cell
+  static const float volt[] = {3.30f, 3.60f, 3.70f, 3.75f, 3.80f, 3.87f, 3.95f, 4.05f, 4.18f};
+  static const int   pct[]  = {0,     10,    20,    35,    50,    65,    75,    88,    100};
+  if (v <= volt[0]) return 0;
+  for (int i = 1; i < 9; i++) {
+    if (v < volt[i])
+      return pct[i - 1] + (int)((v - volt[i - 1]) / (volt[i] - volt[i - 1]) * (pct[i] - pct[i - 1]));
+  }
+  return 100;
+}
+
+void readBattery() {
+  uint32_t mv = 0;
+  for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(BAT_PIN);
+  float v = mv / 16.0f / 1000.0f * BAT_DIVIDER;
+
+  if (v < 2.5f) { // chua noi pin
+    batteryVolt = -1.0f;
+    batteryPercent = -1;
+    return;
+  }
+  // Loc muot de so khong nhay khi motor/coi keo dong
+  batteryVolt = batteryVolt < 0 ? v : batteryVolt * 0.8f + v * 0.2f;
+  batteryPercent = voltToPercent(batteryVolt);
+}
+
 // ---------------- TFT ----------------
 void initTFT() {
-  tft.initR(INITR_BLACKTAB);
-  tft.setRotation(0);
+  SPI.begin(TFT_SCK, -1, TFT_MOSI, -1);
+  tft.init(240, 240, TFT_SPI_MODE);
+  tft.setRotation(0); // bi nguoc thi doi thanh 2
   tft.fillScreen(ST77XX_BLACK);
 
-  tft.fillRect(0, 0, 128, 22, ST77XX_BLUE);
+  tft.fillRect(0, 0, 240, 36, ST77XX_BLUE);
   tft.setTextColor(ST77XX_WHITE);
-  tft.setTextSize(1);
-  tft.setCursor(10, 7);
+  tft.setTextSize(2);
+  tft.setCursor(6, 10);
   tft.print("DISTANCE RADAR");
 
-  tft.drawFastHLine(0, 50, 128, ST77XX_WHITE);
-  tft.drawFastHLine(0, 102, 128, ST77XX_WHITE);
+  tft.drawFastHLine(0, 88, 240, ST77XX_WHITE);
+  tft.drawFastHLine(0, 172, 240, ST77XX_WHITE);
 
   tft.setTextColor(ST77XX_CYAN);
-  tft.setCursor(4, 55);
+  tft.setCursor(8, 96);
   tft.print("DO SAU (VL53L1X)");
-  tft.setCursor(4, 110);
+  tft.setCursor(8, 180);
   tft.print("VAT CAN (HY-SR04)");
 
   tftReady = true;
@@ -178,8 +221,26 @@ void printLine(uint8_t id, int y, uint8_t size, uint16_t color, const char *text
 
   tft.setTextSize(size);
   tft.setTextColor(color, ST77XX_BLACK);
-  tft.setCursor(4, y);
-  tft.printf(size == 2 ? "%-10s" : "%-20s", text);
+  tft.setCursor(8, y);
+  // Dem khoang trang de xoa chu cu
+  const int width = size == 4 ? 9 : (size == 3 ? 12 : 19);
+  tft.printf("%-*s", width, text);
+}
+
+// Phan tram pin o goc phai thanh tieu de
+void drawBattery() {
+  static int shownPercent = -2;
+  if (batteryPercent == shownPercent) return;
+  shownPercent = batteryPercent;
+
+  uint16_t color = ST77XX_WHITE;
+  if (batteryPercent >= 0 && batteryPercent <= 20) color = ST77XX_YELLOW;
+
+  tft.setTextSize(2);
+  tft.setTextColor(color, ST77XX_BLUE);
+  tft.setCursor(186, 10);
+  if (batteryPercent < 0) tft.print(" --%");
+  else tft.printf("%3d%%", batteryPercent);
 }
 
 void formatCm(char *buf, size_t len, float cm) {
@@ -189,6 +250,7 @@ void formatCm(char *buf, size_t len, float cm) {
 
 void updateTFT() {
   if (!tftReady) return;
+  drawBattery();
 
   const char *status = "AN TOAN";
   uint16_t color = ST77XX_GREEN;
@@ -198,49 +260,75 @@ void updateTFT() {
   else if (depthAlert)     { status = "HO SAU!";   color = ST77XX_RED; }
   else if (obstacleAlert)  { status = "VAT CAN!";  color = ST77XX_ORANGE; }
   else if (!sensorReady)   { status = "LOI ToF";   color = ST77XX_RED; }
-  else if (groundCm < 0)   { status = "LAY MOC";   color = ST77XX_WHITE; }
 
-  printLine(0, 28, 2, color, status);
+  printLine(0, 48, 4, color, status);
 
   char buf[24];
   formatCm(buf, sizeof(buf), tofDistanceCm);
-  printLine(1, 68, 2, ST77XX_WHITE, buf);
+  printLine(1, 120, 3, ST77XX_WHITE, buf);
 
-  if (groundCm >= 0 && tofDistanceCm >= 0)
-    snprintf(buf, sizeof(buf), "Moc:%.0f Sau:%.0f", groundCm, tofDistanceCm - groundCm);
-  else
-    snprintf(buf, sizeof(buf), "Moc:--- Sau:---");
-  printLine(2, 89, 1, ST77XX_WHITE, buf);
+  snprintf(buf, sizeof(buf), "Rung khi >= %.0fcm", DEPTH_ALERT_CM);
+  printLine(2, 150, 2, ST77XX_WHITE, buf);
 
   formatCm(buf, sizeof(buf), usDistanceCm);
-  printLine(3, 128, 2, ST77XX_WHITE, buf);
+  printLine(3, 208, 3, ST77XX_WHITE, buf);
 }
 
 // ---------------- Phat hien ho sau ----------------
-void resetGroundCalibration() {
-  groundCm = -1.0f;
-  calSum = 0;
-  calCount = 0;
-  lastCalFrameMs = lastFrameMs;
-}
-
 bool depthWarning() {
   if (!sensorReady) return false;
+  if (badReads >= MAX_BAD_READS) return true; // mat tin hieu: canh bao rung
+  return tofDistanceCm >= DEPTH_ALERT_CM;
+}
 
-  if (groundCm < 0) { // dang lay moc mat dat
-    if (lastRangeValid && lastFrameMs != lastCalFrameMs) {
-      lastCalFrameMs = lastFrameMs;
-      calSum += tofDistanceCm;
-      if (++calCount >= CAL_SAMPLES) {
-        groundCm = calSum / calCount;
-        Serial.printf("Moc mat dat: %.1f cm\n", groundCm);
-      }
-    }
-    return false;
+// ---------------- Tat may (ngu sau) ----------------
+// Keo chan xuong/len va giu nguyen trang thai trong luc ngu
+void holdPin(int pin, int level) {
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, level);
+  gpio_hold_en((gpio_num_t)pin);
+}
+
+void releasePins() {
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis((gpio_num_t)MOTOR_PIN);
+  gpio_hold_dis((gpio_num_t)BUZZER_PIN);
+  gpio_hold_dis((gpio_num_t)TFT_BLK);
+  gpio_hold_dis((gpio_num_t)TFT_RST);
+  rtc_gpio_deinit((gpio_num_t)BUTTON_PIN);
+}
+
+void powerOff() {
+  Serial.println("SYSTEM OFF");
+  stopAlarm();
+  if (sensorReady) sensor.stopContinuous();
+  if (tftReady) {
+    tft.fillScreen(ST77XX_BLACK);
+    tft.enableSleep(true);
   }
 
-  if (tofDistanceCm < 0) return true; // mat tin hieu sau khi lay moc: canh bao rung
-  return tofDistanceCm - groundCm >= distanceSettings.depthCm;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcDetach(MOTOR_PIN);
+  ledcDetach(BUZZER_PIN);
+#else
+  ledcDetachPin(MOTOR_PIN);
+  ledcDetachPin(BUZZER_PIN);
+#endif
+  holdPin(MOTOR_PIN, LOW);
+  holdPin(BUZZER_PIN, LOW);
+  holdPin(TFT_BLK, LOW);
+  holdPin(TFT_RST, HIGH);
+  gpio_deep_sleep_hold_en();
+
+  // Thuc day khi nhan nut (GPIO 7 xuong GND)
+  while (digitalRead(BUTTON_PIN) == LOW) delay(10);
+  delay(DEBOUNCE_MS);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  rtc_gpio_pullup_en((gpio_num_t)BUTTON_PIN);
+  rtc_gpio_pulldown_dis((gpio_num_t)BUTTON_PIN);
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)BUTTON_PIN, 0);
+  Serial.flush();
+  esp_deep_sleep_start(); // khi thuc day se chay lai tu setup()
 }
 
 // ---------------- Nut nhan ----------------
@@ -263,11 +351,7 @@ void handleButton() {
       if (now - lastToggleMs >= BUTTON_COOLDOWN_MS) {
         lastToggleMs = now;
         buttonChecked = true;
-        systemEnabled = !systemEnabled;
-        stopAlarm();
-        resetGroundCalibration();
-        Serial.println(systemEnabled ? "SYSTEM ON" : "SYSTEM OFF");
-        updateTFT();
+        powerOff();
       }
     }
   }
@@ -332,12 +416,16 @@ void setup() {
   while (!Serial && millis() - t0 < 2000) delay(10);
   Serial.println("\n=== ESP32-S3 DISTANCE ALERT ===");
 
+  releasePins(); // bo giu chan sau khi ngu day
+  pinMode(TFT_BLK, OUTPUT);
+  digitalWrite(TFT_BLK, LOW);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   pinMode(US_TRIG_PIN, OUTPUT);
   pinMode(US_ECHO_PIN, INPUT);
   digitalWrite(US_TRIG_PIN, LOW);
 
   initTFT();
+  digitalWrite(TFT_BLK, HIGH);
 
   motorReady  = setupMotorPWM();
   buzzerReady = setupBuzzerPWM();
@@ -352,6 +440,8 @@ void setup() {
   stopAlarm();
 
   distanceSettings = loadDistanceSettings();
+  distanceSettings.depthCm = DEPTH_ALERT_CM; // de app BLE hien dung nguong
+  distanceSettings.obstacleCm = OBSTACLE_ALERT_CM;
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
@@ -369,8 +459,12 @@ void setup() {
   }
 
   beginBleTelemetry(distanceSettings);
+  readBattery();
   updateTFT();
-  Serial.println("He thong dang BAT. Giu yen cam bien de lay moc.");
+  Serial.println("He thong dang BAT. ");
+
+  // Cho nha nut vua dung de bat may, tranh bi tat lai ngay
+  while (digitalRead(BUTTON_PIN) == LOW) delay(10);
 }
 
 // ---------------- Loop ----------------
@@ -387,12 +481,18 @@ void loop() {
   const bool ultrasonicValid = usDistanceCm > 0 && usBadReads == 0;
   const bool newDepthAlert = systemEnabled && depthWarning();
   const bool newObstacleAlert = systemEnabled && ultrasonicValid &&
-                                usDistanceCm <= distanceSettings.obstacleCm;
+                                usDistanceCm <= OBSTACLE_ALERT_CM;
   updateAlarms(newDepthAlert, newObstacleAlert);
 
   uint32_t now = millis();
   if (now - lastReportMs < REPORT_PERIOD_MS) return;
   lastReportMs = now;
+
+  if (now - lastBatMs >= BAT_PERIOD_MS) {
+    lastBatMs = now;
+    readBattery();
+    Serial.printf("Pin: %.2f V (%d%%)\n", batteryVolt, batteryPercent);
+  }
 
   updateTFT();
 
@@ -416,7 +516,7 @@ void loop() {
                       power, status);
 
   // -1.0 = khong doc duoc
-  Serial.printf("System: %s | VL53L1X: %.1f cm (moc %.1f) | HY-SR04: %.1f cm | Rung: %s | Coi: %s\n",
-                systemEnabled ? "ON" : "OFF", tofDistanceCm, groundCm, usDistanceCm,
+  Serial.printf("System: %s | VL53L1X: %.1f cm | HY-SR04: %.1f cm | Rung: %s | Coi: %s\n",
+                systemEnabled ? "ON" : "OFF", tofDistanceCm, usDistanceCm,
                 depthAlert ? "ON" : "OFF", obstacleAlert ? "ON" : "OFF");
 }
