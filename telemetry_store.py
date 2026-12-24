@@ -65,7 +65,7 @@ class TelemetryStore:
                 depth = (tof - ground) / 10
             if not packet[11] & 8:
                 obstacle = None
-        if len(packet) == 16:
+        if len(packet) in (16, 17):
             depth_alert = bool(packet[10] & 1)
             obstacle_alert = bool(packet[10] & 2)
         return depth, obstacle, depth_alert, obstacle_alert

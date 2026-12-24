@@ -20,7 +20,7 @@ const connectedDevice = document.querySelector("#connected-device");
 const lastSeen = document.querySelector("#last-seen");
 const historyBody = document.querySelector("#history");
 const historyStatus = document.querySelector("#history-status");
-const readingIDs = ["depth", "tof-distance", "ground", "sensor", "depth-alert", "distance", "ultrasonic", "obstacle-alert", "system", "motor-output", "buzzer-output", "tft", "button-status"];
+const readingIDs = ["depth", "depth-threshold", "sensor", "depth-alert", "distance", "obstacle-threshold", "ultrasonic", "obstacle-alert", "system", "motor-output", "buzzer-output", "tft", "battery"];
 const cmFormatter = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const dateFormatter = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -46,24 +46,27 @@ function setText(id, text) {
 function parsePacket(packet) {
   const v2 = packet.byteLength === 12 && packet.getUint8(5) === 2;
   const v3 = packet.byteLength === 16 && packet.getUint8(5) === 3 && packet.getUint8(10) <= 3;
-  if (packet.byteLength !== 5 && !v2 && !v3) return null;
+  const v4 = packet.byteLength === 17 && packet.getUint8(5) === 4 && packet.getUint8(10) <= 3 &&
+    (packet.getUint8(16) <= 100 || packet.getUint8(16) === 255);
+  if (packet.byteLength !== 5 && !v2 && !v3 && !v4) return null;
   const readDistance = (offset) => {
     const value = packet.getUint16(offset, true);
     return value === NO_DISTANCE ? null : value / 10;
   };
   const flags = packet.getUint8(2);
-  const sensorFlags = v2 || v3 ? packet.getUint8(11) : null;
-  const tof = v2 || v3 ? readDistance(6) : null;
-  const ground = v2 || v3 ? readDistance(8) : null;
+  const sensorFlags = v2 || v3 || v4 ? packet.getUint8(11) : null;
+  const tof = v2 || v3 || v4 ? readDistance(6) : null;
+  const ground = v2 || v3 || v4 ? readDistance(8) : null;
   const tofValid = sensorFlags !== null && (sensorFlags & 7) === 7;
   return {
     obstacle: readDistance(0), tof, ground,
     depth: tofValid && tof !== null && ground !== null ? tof - ground : null,
     flags, sensorFlags, tofValid,
     ultrasonicValid: sensorFlags === null ? null : (sensorFlags & 8) !== 0,
-    depthAlert: v3 ? (packet.getUint8(10) & 1) !== 0 : null,
-    obstacleAlert: v3 ? (packet.getUint8(10) & 2) !== 0 : null,
-    thresholds: v3 ? { depthCm: packet.getUint16(12, true), obstacleCm: packet.getUint16(14, true) } : null,
+    depthAlert: v3 || v4 ? (packet.getUint8(10) & 1) !== 0 : null,
+    obstacleAlert: v3 || v4 ? (packet.getUint8(10) & 2) !== 0 : null,
+    thresholds: v3 || v4 ? { depthCm: packet.getUint16(12, true), obstacleCm: packet.getUint16(14, true) } : null,
+    batteryPercent: v4 && packet.getUint8(16) <= 100 ? packet.getUint8(16) : null,
   };
 }
 
@@ -85,9 +88,9 @@ function renderReadings(reading) {
   const enabled = (flags & 1) !== 0;
   setText("system", enabled ? "Bật" : "Tạm dừng");
   setText("depth", formatDistance(reading.depth));
-  setText("tof-distance", formatDistance(reading.tof, reading.tofValid));
-  setText("ground", formatDistance(reading.ground));
+  setText("depth-threshold", reading.thresholds ? `${reading.thresholds.depthCm} cm` : "Firmware cũ");
   setText("distance", formatDistance(reading.obstacle, reading.ultrasonicValid));
+  setText("obstacle-threshold", reading.thresholds ? `${reading.thresholds.obstacleCm} cm` : "Firmware cũ");
   setText("depth-alert", alertStatus(reading.depthAlert, enabled));
   setText("obstacle-alert", alertStatus(reading.obstacleAlert, enabled));
   let tofStatus = "Firmware cũ";
@@ -101,7 +104,7 @@ function renderReadings(reading) {
   setText("motor-output", flags & 4 ? "Sẵn sàng" : "Lỗi khởi tạo");
   setText("buzzer-output", flags & 8 ? "Sẵn sàng" : "Lỗi khởi tạo");
   setText("tft", sensorFlags === null ? "—" : sensorFlags & 16 ? "Sẵn sàng" : "Lỗi khởi tạo");
-  setText("button-status", flags & 16 ? "Đã ghi nhận" : "Chưa ghi nhận");
+  setText("battery", reading.batteryPercent === null ? "Chưa có dữ liệu" : `${reading.batteryPercent}%`);
 }
 
 function sampleReading(sample) {

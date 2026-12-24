@@ -18,7 +18,7 @@ from telemetry_store import TelemetryStore
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 TELEMETRY_PATH = "/api/telemetry"
 LOCAL_TELEMETRY_PATH = "/api/local-telemetry"
-PACKET_SIZES = (5, 12, 16)
+PACKET_SIZES = (5, 12, 16, 17)
 MAX_SAMPLE_AGE = 3
 COMMAND_TIMEOUT = 120
 DATABASE_PATH = Path(__file__).resolve().parent / "data" / "telemetry.sqlite3"
@@ -50,7 +50,9 @@ def valid_thresholds(depth, obstacle):
 
 
 def packet_thresholds(packet):
-    if len(packet) != 16 or packet[5] != 3:
+    if len(packet) not in (16, 17) or packet[5] != len(packet) - 13:
+        return None
+    if len(packet) == 17 and packet[16] > 100 and packet[16] != 255:
         return None
     return (packet[12] | packet[13] << 8, packet[14] | packet[15] << 8)
 
@@ -207,6 +209,8 @@ class RelayHandler(BaseHTTPRequestHandler):
         if (len(packet) != packet_size or packet[3] not in (0, 1, 2, 3, 255)
                 or (packet_size == 12 and (packet[5] != 2 or packet[10] > 5))
                 or (packet_size == 16 and (packet[5] != 3 or packet[10] > 3
+                    or not valid_thresholds(*packet_thresholds(packet))))
+                or (packet_size == 17 and (packet[5] != 4 or packet[10] > 3
                     or not valid_thresholds(*packet_thresholds(packet))))):
             self.reply(HTTPStatus.BAD_REQUEST)
             return
