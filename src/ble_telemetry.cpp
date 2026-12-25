@@ -14,7 +14,6 @@ constexpr char DEVICE_NAME[] = "ESP32-S3";
 constexpr char SERVICE_UUID[] = "5373be34-d9fa-4974-b0fc-70564db1a5d4";
 constexpr char TELEMETRY_UUID[] = "df2e911c-a4c4-4f93-8abd-a5a0a0f1bd63";
 constexpr char SETTINGS_UUID[] = "a2fcb908-f39e-434b-9607-6d778b2d53e2";
-constexpr uint32_t DEFAULT_PAIRING_PIN = 482731;
 constexpr uint16_t NO_DISTANCE = UINT16_MAX;
 constexpr uint32_t RESTART_DELAY_MS = 1500;
 
@@ -31,13 +30,10 @@ class TelemetryServerCallbacks : public BLEServerCallbacks {
 
 class PairingCallbacks : public BLESecurityCallbacks {
   uint32_t onPassKeyRequest() override { return 0; }
-  bool onConfirmPIN(uint32_t) override { return false; }
+  bool onConfirmPIN(uint32_t) override { return true; }
   bool onSecurityRequest() override { return true; }
   void onAuthenticationComplete(esp_ble_auth_cmpl_t) override {}
-
-  void onPassKeyNotify(uint32_t passkey) override {
-    Serial.printf("BLE pairing code: %06lu\n", static_cast<unsigned long>(passkey));
-  }
+  void onPassKeyNotify(uint32_t) override {}
 };
 
 enum SettingsResult : uint8_t {
@@ -112,8 +108,8 @@ void beginBleTelemetry(const DistanceSettings& settings) {
 
   reportedSettings = settings;
   BLESecurity security;
-  security.setStaticPIN(DEFAULT_PAIRING_PIN);
-  security.setAuthenticationMode(ESP_LE_AUTH_REQ_SC_MITM_BOND);
+  security.setCapability(ESP_IO_CAP_NONE);
+  security.setAuthenticationMode(ESP_LE_AUTH_REQ_SC_BOND);
   security.setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
   BLEDevice::setSecurityCallbacks(&pairingCallbacks);
 
@@ -125,7 +121,7 @@ void beginBleTelemetry(const DistanceSettings& settings) {
   telemetryCharacteristic->addDescriptor(new BLE2902());
   BLECharacteristic* configuration = service->createCharacteristic(
       SETTINGS_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE);
-  configuration->setAccessPermissions(ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE_ENC_MITM);
+  configuration->setAccessPermissions(ESP_GATT_PERM_READ_ENCRYPTED | ESP_GATT_PERM_WRITE_ENCRYPTED);
   configuration->setCallbacks(&settingsCallbacks);
   service->start();
 

@@ -164,7 +164,7 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         pendingThresholds = values
         pendingRemoteCommandID = remoteCommandID
         isSavingSettings = true
-        settingsStatus = "Đang lưu. Nếu cần ghép đôi, nhập mã BLE 482731."
+        settingsStatus = "Đang lưu cấu hình qua Bluetooth…"
 
         let timeout = DispatchWorkItem { [weak self] in
             self?.finishSettings("Chưa xác nhận được thao tác lưu. Hãy kết nối lại để kiểm tra ngưỡng.")

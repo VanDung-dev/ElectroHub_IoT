@@ -53,10 +53,6 @@ const uint32_t SENSOR_TIMEOUT_MS   = 500;
 const uint32_t US_PULSE_TIMEOUT_US = 12000; // ~200 cm
 const uint8_t  MAX_BAD_READS       = 4;
 
-// Khong lay moc: VL53L1X do tu 20 cm tro len la rung
-const float   DEPTH_ALERT_CM = 20.0f;    // khoang cach do duoc >= 20 cm: rung het muc
-const float   OBSTACLE_ALERT_CM = 30.0f; // vat can tu 30 cm tro xuong: coi keu
-
 const uint8_t MOTOR_ALERT_POWER = 255;
 const uint16_t OBSTACLE_TONE_HZ = 1000;
 
@@ -267,7 +263,7 @@ void updateTFT() {
   formatCm(buf, sizeof(buf), tofDistanceCm);
   printLine(1, 120, 3, ST77XX_WHITE, buf);
 
-  snprintf(buf, sizeof(buf), "Rung khi >= %.0fcm", DEPTH_ALERT_CM);
+  snprintf(buf, sizeof(buf), "Rung khi > %ucm", static_cast<unsigned>(distanceSettings.depthCm));
   printLine(2, 150, 2, ST77XX_WHITE, buf);
 
   formatCm(buf, sizeof(buf), usDistanceCm);
@@ -278,7 +274,9 @@ void updateTFT() {
 bool depthWarning() {
   if (!sensorReady) return false;
   if (badReads >= MAX_BAD_READS) return true; // mat tin hieu: canh bao rung
-  return tofDistanceCm >= DEPTH_ALERT_CM;
+  if (!lastRangeValid) return depthAlert; // keep an active warning through invalid samples
+  if (depthAlert) return tofDistanceCm >= distanceSettings.depthCm;
+  return tofDistanceCm > distanceSettings.depthCm;
 }
 
 // ---------------- Tat may (ngu sau) ----------------
@@ -440,8 +438,6 @@ void setup() {
   stopAlarm();
 
   distanceSettings = loadDistanceSettings();
-  distanceSettings.depthCm = DEPTH_ALERT_CM; // de app BLE hien dung nguong
-  distanceSettings.obstacleCm = OBSTACLE_ALERT_CM;
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
@@ -481,7 +477,7 @@ void loop() {
   const bool ultrasonicValid = usDistanceCm > 0 && usBadReads == 0;
   const bool newDepthAlert = systemEnabled && depthWarning();
   const bool newObstacleAlert = systemEnabled && ultrasonicValid &&
-                                usDistanceCm <= OBSTACLE_ALERT_CM;
+                                usDistanceCm <= distanceSettings.obstacleCm;
   updateAlarms(newDepthAlert, newObstacleAlert);
 
   uint32_t now = millis();

@@ -5,7 +5,7 @@
 namespace {
 constexpr char NVS_NAMESPACE[] = "cane";
 constexpr char NVS_KEY[] = "alerts_v3";
-constexpr DistanceSettings DEFAULT_SETTINGS{15, 50};
+constexpr DistanceSettings DEFAULT_SETTINGS{20, 50};
 
 static_assert(sizeof(DistanceSettings) == 4, "Unexpected settings record size");
 }  // namespace

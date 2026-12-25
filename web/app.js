@@ -373,7 +373,7 @@ async function saveDirectSettings(values) {
   const characteristic = settings;
   fields.disabled = true;
   connectButton.disabled = true;
-  settingsStatus.textContent = "Đang lưu. Nếu được yêu cầu ghép đôi, nhập mã BLE 482731.";
+  settingsStatus.textContent = "Đang lưu cấu hình qua Bluetooth…";
   try {
     await characteristic.writeValueWithResponse(request);
     const response = await characteristic.readValue();

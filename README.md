@@ -110,16 +110,16 @@ Ngắt phiên BLE trên iPhone nếu đang chạy, rồi mở [trang kết nối
 
 ## Kiểm tra thiết bị và đổi ngưỡng
 
-- **Độ sâu gây rung** từ 4 đến 400 cm, mặc định 15 cm. Motor rung khi độ sâu đạt ngưỡng hoặc khi mất tín hiệu ToF sau khi đã lấy mốc.
+- **Độ sâu gây rung** từ 4 đến 400 cm, mặc định 20 cm. Motor rung khi độ sâu vượt ngưỡng hoặc khi mất tín hiệu ToF sau khi đã lấy mốc.
 - **Vật cản gây kêu** từ 4 đến 200 cm, mặc định 50 cm. Loa kêu khi HY-SR04 đo được vật cản cách ngưỡng này trở xuống.
-- Bấm **Lưu cấu hình** trong CaneRelay hoặc dashboard để lưu hai ngưỡng. Khi nhận qua iPhone, dashboard gửi yêu cầu đến đúng thiết bị đang chuyển tiếp và xác nhận sau khi nhận lại ngưỡng đã áp dụng. Nếu máy yêu cầu ghép đôi BLE, nhập mã mặc định **482731**. ESP32 xác nhận kết quả ghi rồi tự khởi động lại.
+- Bấm **Lưu cấu hình** trong CaneRelay hoặc dashboard để lưu hai ngưỡng. Khi nhận qua iPhone, dashboard gửi yêu cầu đến đúng thiết bị đang chuyển tiếp và xác nhận sau khi nhận lại ngưỡng đã áp dụng. iPhone có thể yêu cầu xác nhận ghép đôi BLE lần đầu; không cần nhập mã. ESP32 xác nhận kết quả ghi rồi tự khởi động lại.
 - CaneRelay tự kết nối lại và đọc các ngưỡng vừa lưu. Khi dùng Web Bluetooth trực tiếp, bấm **Kết nối Bluetooth trực tiếp** để đọc lại. ESP32 bật cảnh báo và lấy mốc mặt đất mới khi khởi động.
 
 ## Dữ liệu BLE
 
 - Dịch vụ GATT `5373be34-d9fa-4974-b0fc-70564db1a5d4`
 - Characteristic thông báo `df2e911c-a4c4-4f93-8abd-a5a0a0f1bd63`
-- Characteristic cài đặt `a2fcb908-f39e-434b-9607-6d778b2d53e2`, ghi qua liên kết BLE đã ghép đôi và xác thực bằng mã
+- Characteristic cài đặt `a2fcb908-f39e-434b-9607-6d778b2d53e2`, chỉ đọc/ghi qua liên kết BLE đã ghép đôi và mã hóa
 
 Firmware mới gửi notification 16 byte. Các bộ nhận cập nhật vẫn hiển thị gói 5 và 12 byte từ firmware cũ, với phần cấu hình hai ngưỡng cần firmware mới.
 
