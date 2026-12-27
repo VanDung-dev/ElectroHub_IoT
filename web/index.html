@@ -6,202 +6,41 @@
   <title>ESP32-S3 · Theo dõi cảnh báo</title>
   <script src="app.js" defer></script>
   <style>
-    :root {
-      color-scheme: light;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      background: #eef2ee;
-      color: #1e2b24;
-      --accent: #1f6a4d;
-      --accent-strong: #174d38;
-      --muted: #5b6b61;
-      --line: #e1e8e2;
-      --card: #ffffff;
-      --shadow: 0 1px 2px rgba(20, 45, 32, .05), 0 10px 26px -18px rgba(20, 45, 32, .45);
-    }
+    :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f3f4f2; color: #26332c; }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: clamp(1rem, 4vw, 2.5rem);
-      min-height: 100vh;
-      background:
-        radial-gradient(1100px 480px at 100% -10%, rgba(31, 106, 77, .12), transparent 60%),
-        linear-gradient(180deg, #f4f7f4, #eaf0eb);
-    }
-    main { max-width: 72rem; margin-inline: auto; }
-    header { margin-bottom: 1.5rem; }
-    h1 {
-      margin: 0;
-      font-size: clamp(1.45rem, 3.6vw, 2.15rem);
-      letter-spacing: -.02em;
-      display: flex;
-      align-items: center;
-      gap: .7rem;
-    }
-    h1::before {
-      content: "";
-      width: .38rem;
-      height: 1.5em;
-      border-radius: 999px;
-      background: linear-gradient(180deg, #2f9b70, var(--accent-strong));
-      flex: none;
-    }
-    .subtitle { margin: .45rem 0 0 1.08rem; color: var(--muted); font-size: .92rem; }
-    .dashboard {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-      grid-template-areas: "connection current" "settings current" "history history";
-      gap: 1.1rem;
-      align-items: start;
-    }
-    section {
-      position: relative;
-      padding: 1.25rem 1.3rem;
-      border: 1px solid var(--line);
-      border-radius: 1rem;
-      background: var(--card);
-      box-shadow: var(--shadow);
-      overflow: hidden;
-    }
-    section::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 auto 0;
-      height: 3px;
-      background: linear-gradient(90deg, #2f9b70, #8fd3b4);
-    }
-    h2 {
-      margin: 0 0 .95rem;
-      font-size: 1.08rem;
-      letter-spacing: .01em;
-      text-transform: uppercase;
-      color: var(--accent-strong);
-      display: flex;
-      align-items: center;
-      gap: .5rem;
-    }
-    h2::before {
-      content: "";
-      width: .55rem;
-      height: .55rem;
-      border-radius: 50%;
-      background: #2f9b70;
-      box-shadow: 0 0 0 3px rgba(47, 155, 112, .16);
-    }
-    h3 {
-      margin: 1.15rem 0 .35rem;
-      font-size: .78rem;
-      letter-spacing: .07em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    h3:first-of-type { margin-top: .1rem; }
+    body { margin: 0; padding: clamp(1rem, 4vw, 2.5rem); }
+    main { max-width: 66rem; margin-inline: auto; }
+    h1 { margin: 0 0 1.5rem; font-size: clamp(1.5rem, 4vw, 2.25rem); }
+    .dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "connection current" "settings current" "history history"; gap: 1rem; align-items: start; }
+    section { padding: 1.15rem; border: 1px solid #dce2dc; border-radius: .45rem; background: #fff; }
+    h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
+    h3 { margin: 1rem 0 .3rem; font-size: .95rem; color: #526057; }
     dl { margin: 0; }
-    dl > div {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: .75rem;
-      padding: .55rem 0;
-      border-bottom: 1px solid var(--line);
-    }
-    dl > div:last-child { border-bottom: 0; padding-bottom: .15rem; }
-    dt { color: var(--muted); font-size: .9rem; }
-    dd {
-      margin: 0;
-      text-align: right;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-    #depth, #distance {
-      font-size: 1.6rem;
-      line-height: 1.1;
-      color: var(--accent-strong);
-      letter-spacing: -.02em;
-    }
-    button {
-      padding: .68rem .95rem;
-      border: 0;
-      border-radius: .6rem;
-      background: linear-gradient(180deg, #2a805e, var(--accent-strong));
-      color: #fff;
-      font: inherit;
-      font-weight: 650;
-      cursor: pointer;
-      box-shadow: 0 6px 14px -8px rgba(23, 77, 56, .8);
-      transition: transform .12s ease, filter .12s ease;
-    }
-    button:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
-    button:active:not(:disabled) { transform: translateY(0); }
-    button:disabled { opacity: .55; cursor: default; box-shadow: none; }
-    #connect { width: 100%; margin-bottom: .7rem; }
+    dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .55rem 0; border-bottom: 1px solid #e8ece8; }
+    dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    #depth, #distance { font-size: 1.5rem; }
+    button { padding: .65rem .85rem; border: 0; border-radius: .35rem; background: #255442; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
     fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .8rem; min-width: 0; }
-    fieldset label {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: .5rem;
-      font-size: .92rem;
-    }
+    fieldset label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
     fieldset button { justify-self: start; }
-    input[type="number"] {
-      width: 6.5rem;
-      padding: .45rem .55rem;
-      border: 1px solid #b9c6be;
-      border-radius: .45rem;
-      background: #fbfdfb;
-      font: inherit;
-      color: inherit;
-    }
-    input[type="number"]:focus { outline: 2px solid rgba(47, 155, 112, .35); border-color: #2f9b70; }
-    .hint, #connection-status, #settings-status, #relay-status {
-      color: var(--muted);
-      line-height: 1.45;
-      font-size: .9rem;
-      margin: .5rem 0;
-      padding: .5rem .7rem;
-      border-left: 3px solid #b9d8c7;
-      border-radius: .35rem;
-      background: #f4f9f5;
-    }
-    #relay-status { margin-top: 0; }
+    input[type="number"] { width: 6rem; padding: .4rem; border: 1px solid #a7b2aa; border-radius: .25rem; font: inherit; color: inherit; }
+    .hint, #connection-status, #settings-status, #relay-status { color: #526057; line-height: 1.4; }
     #connection-card { grid-area: connection; }
     #current-card { grid-area: current; }
     #settings-card { grid-area: settings; }
     #history-card { grid-area: history; }
-    .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: .6rem; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      text-align: left;
-      font-size: .88rem;
-      font-variant-numeric: tabular-nums;
-    }
-    thead th {
-      background: #f3f8f4;
-      color: var(--muted);
-      font-weight: 650;
-      font-size: .78rem;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-    }
-    th, td { padding: .65rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    tbody tr:last-child td { border-bottom: 0; }
-    tbody tr:hover { background: #f7fbf8; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: .6rem .45rem; border-bottom: 1px solid #e8ece8; white-space: nowrap; }
+    th { color: #526057; font-weight: 600; }
     [hidden] { display: none !important; }
-    @media (max-width: 700px) {
-      .dashboard { grid-template-columns: 1fr; grid-template-areas: "connection" "current" "settings" "history"; }
-      .subtitle { margin-left: 0; }
-    }
+    @media (max-width: 680px) { .dashboard { grid-template-columns: 1fr; grid-template-areas: "connection" "current" "settings" "history"; } }
   </style>
 </head>
 <body>
   <main>
-    <header>
-      <h1>ESP32-S3 · Theo dõi cảnh báo</h1>
-      <p class="subtitle">Bảng điều khiển cảm biến, cảnh báo và cấu hình ngưỡng.</p>
-    </header>
+    <h1>ESP32-S3 · Theo dõi cảnh báo</h1>
     <div class="dashboard">
       <section id="connection-card" aria-labelledby="connection-heading">
         <h2 id="connection-heading">Kết nối</h2>
@@ -216,7 +55,7 @@
       </section>
 
       <section id="current-card" aria-labelledby="current-heading">
-        <h2 id="current-heading">Thông tin</h2>
+        <h2 id="current-heading">Thông tin hiện tại</h2>
         <h3>VL53L1X · Độ sâu</h3>
         <dl>
           <div><dt>Độ sâu</dt><dd id="depth">—</dd></div>
@@ -241,7 +80,7 @@
       </section>
 
       <section id="settings-card" aria-labelledby="settings-heading">
-        <h2 id="settings-heading">Cấu hình</h2>
+        <h2 id="settings-heading">Form cấu hình</h2>
         <form id="settings-form">
           <fieldset id="thresholds" disabled>
             <label>Độ sâu gây rung (cm)<input type="number" id="depth-cm" min="4" max="400" required></label>
@@ -253,7 +92,7 @@
       </section>
 
       <section id="history-card" aria-labelledby="history-heading" hidden>
-        <h2 id="history-heading">Lịch sử</h2>
+        <h2 id="history-heading">Bảng lịch sử</h2>
         <p id="history-status" class="hint">Chưa có dữ liệu trong SQLite.</p>
         <div class="table-scroll">
           <table>
