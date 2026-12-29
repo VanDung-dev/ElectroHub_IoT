@@ -99,7 +99,7 @@ class RelayServer(ThreadingHTTPServer):
             self._expire_command()
             if not self.command or self.command["status"] != "pending":
                 return None
-            if source != "iphone" or self.command["deviceId"] != device_id:
+            if source not in ("iphone", "android") or self.command["deviceId"] != device_id:
                 self.command["status"] = "cancelled"
             elif packet_thresholds(packet) == (self.command["depthCm"], self.command["obstacleCm"]):
                 self.command["status"] = "applied"
@@ -129,7 +129,8 @@ class RelayServer(ThreadingHTTPServer):
         with self.sample_lock:
             self._expire_command()
             sample = self._fresh_sample()
-            if not sample or sample["source"] != "iphone" or not sample["deviceId"] or sample["deviceId"] != request.get("deviceId"):
+            if (not sample or sample["source"] not in ("iphone", "android")
+                    or not sample["deviceId"] or sample["deviceId"] != request.get("deviceId")):
                 return HTTPStatus.CONFLICT, {"error": "Thiết bị đang chọn không còn kết nối."}
             applied = packet_thresholds(sample["packet"])
             if applied is None:
@@ -188,12 +189,13 @@ class RelayHandler(BaseHTTPRequestHandler):
         if path not in (TELEMETRY_PATH, LOCAL_TELEMETRY_PATH):
             self.reply(HTTPStatus.NOT_FOUND)
             return
-        source = "mac" if path == LOCAL_TELEMETRY_PATH else "iphone"
-        if source == "mac":
+        if path == LOCAL_TELEMETRY_PATH:
+            source = "mac"
             if not self.is_local_browser():
                 self.reply(HTTPStatus.FORBIDDEN)
                 return
         else:
+            source = "android" if self.headers.get("X-Cane-Platform") == "android" else "iphone"
             # Tailscale Serve supplies this identity; the backend only listens on loopback.
             identity = self.server.authorize(self.headers.get("Tailscale-User-Login"))
             if identity != HTTPStatus.OK:
@@ -216,7 +218,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             return
 
         device_id = self.headers.get("X-Cane-Device-ID")
-        if device_id and source == "iphone":
+        if device_id and source != "mac":
             try:
                 device_id = str(uuid.UUID(device_id))
             except ValueError:
@@ -279,7 +281,7 @@ class RelayHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Receive ESP32-S3 readings relayed by an iPhone.")
+    parser = argparse.ArgumentParser(description="Receive ESP32-S3 readings relayed by CaneRelay.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--db", type=Path, default=DATABASE_PATH)
     args = parser.parse_args()

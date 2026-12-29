@@ -1,9 +1,9 @@
 # Theo dõi khoảng cách ESP32-S3 qua Bluetooth
 
-ESP32-S3 đọc khoảng cách từ VL53L1X và HY-SR04, gửi gói trạng thái qua Bluetooth Low Energy (BLE) mỗi 250 ms. App CaneRelay trên iPhone hiển thị số đo, điều chỉnh ngưỡng cảnh báo trực tiếp qua BLE và có thể chuyển tiếp số đo qua Tailscale về Mac.
+ESP32-S3 đọc khoảng cách từ VL53L1X và HY-SR04, gửi gói trạng thái qua Bluetooth Low Energy (BLE) mỗi 250 ms. CaneRelay trên iPhone và Android hiển thị số đo, điều chỉnh ngưỡng cảnh báo qua BLE và tự chuyển tiếp số đo qua Tailscale về Mac.
 
 ```text
-VL53L1X/HY-SR04 → ESP32-S3 ↔ BLE ↔ CaneRelay trên iPhone ↔ HTTPS qua Tailscale ↔ Mac (dashboard + SQLite)
+VL53L1X/HY-SR04 → ESP32-S3 ↔ BLE ↔ CaneRelay (iOS / Android) ↔ HTTPS qua Tailscale ↔ Mac (dashboard + SQLite)
                               ↔ BLE ↔ Chrome trên Mac (kết nối trực tiếp)
 ```
 
@@ -27,12 +27,12 @@ pio run -e esp32s3usbotg -t upload
 
 ESP32 phát BLE với tên **ESP32-S3**. Hệ thống mặc định bật khi cấp nguồn và nhấn nút vật lý để bật hoặc tắt cảnh báo. VL53L1X đo độ sâu so với mốc mặt đất và điều khiển motor rung. HY-SR04 đo vật cản phía trước và điều khiển loa. Hai cảnh báo hoạt động độc lập. App và web vẫn nhận số đo khi cảnh báo đang tắt.
 
-## Nhận số đo trên Mac qua iPhone
+## Nhận số đo trên Mac qua điện thoại
 
 ### 1. Chuẩn bị
 
-- Bật Tailscale trên Mac và iPhone, đăng nhập cùng một tài khoản. Bật **MagicDNS** và **HTTPS Certificates** trong phần DNS của tailnet, đồng thời cho phép iPhone truy cập HTTPS của Mac. [Hướng dẫn Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
-- Sử dụng app CaneRelay trên iPhone. [Bluefy – Web BLE Browser](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055) cũng có thể chuyển tiếp số đo.
+- Bật Tailscale trên Mac và điện thoại, đăng nhập cùng một tài khoản. Bật **MagicDNS** và **HTTPS Certificates** trong phần DNS của tailnet, đồng thời cho phép điện thoại truy cập HTTPS của Mac. [Hướng dẫn Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+- Sử dụng CaneRelay trên iPhone hoặc Android. Trên iPhone, [Bluefy – Web BLE Browser](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055) cũng có thể chuyển tiếp số đo.
 - Chuẩn bị Python 3 trên Mac để chạy `main.py`. Bộ nhận dùng thư viện chuẩn Python.
 
 ### 2. Chạy bộ nhận trên Mac
@@ -84,17 +84,48 @@ Khi đổi máy hoặc tailnet, lấy tên máy và cổng từ kết quả lệ
 | Nút **Kết nối ESP32 và gửi về Mac** bị mờ | Sao chép địa chỉ, mở Bluefy từ màn hình chính rồi dán vào thanh địa chỉ của Bluefy. Safari có thể mở trang theo dõi để kiểm tra đường mạng. |
 | iPhone chưa thấy ESP32-S3 | Cấp quyền Bluetooth cho Bluefy, đưa iPhone lại gần bo và ngắt phiên BLE đang mở trong nRF Connect hoặc Chrome trên Mac. Có thể dùng nRF Connect để quét thử, rồi ngắt trước khi mở Bluefy. |
 | iPhone không mở được địa chỉ `.ts.net` | Kiểm tra Tailscale đang kết nối trên cả hai máy và hai Terminal trên Mac vẫn chạy. Dùng `tailscale serve status --json` để xem cấu hình proxy, bao gồm phiên Serve đang chạy foreground. Nếu cần, kết nối lại Tailscale trên iPhone và mở địa chỉ HTTPS gốc trong Safari. |
-| Mac báo **Chưa có dữ liệu mới từ iPhone** | Kiểm tra CaneRelay hoặc Bluefy đã kết nối ESP32 và đang chuyển tiếp. Nếu bị từ chối gửi dữ liệu, kiểm tra hai thiết bị đăng nhập cùng tài khoản Tailscale. |
+| Mac báo **Chưa có thiết bị gửi dữ liệu** | Kiểm tra CaneRelay hoặc Bluefy đã kết nối ESP32 và đang chuyển tiếp. Nếu bị từ chối gửi dữ liệu, kiểm tra hai thiết bị đăng nhập cùng tài khoản Tailscale. |
 
-### Dùng app CaneRelay
+### Dùng CaneRelay trên iOS và Android
 
-App native cũng dùng chung bộ nhận trên Mac. Sinh Xcode project từ thư mục gốc của dự án bằng XcodeGen:
+Đặt `TAILSCALE_URL` trong `ios/.env` theo mẫu `ios/.env.example`, dùng địa chỉ HTTPS gốc của Mac do Tailscale Serve cung cấp. Android dùng chung file này hoặc ưu tiên `android/.env` nếu có. Cả hai app đọc URL lúc build.
+
+Cấp quyền Bluetooth trong tab **Kết nối**. App tự gửi dữ liệu khi nhận số đo. Tab **Thông tin** hiển thị số đo, tab **Cấu hình** cho phép chỉnh ngưỡng qua BLE ngay cả khi Mac tắt. Bấm **Ngắt kết nối ESP32-S3** để dừng.
+
+#### iOS 16 trở lên
+
+Sinh Xcode project từ thư mục gốc của dự án bằng XcodeGen:
 
 ```sh
 xcodegen generate --spec ios/project.yml
 ```
 
-Mở `ios/CaneRelay.xcodeproj` bằng Xcode, chọn team trong **Signing & Capabilities**, chọn iPhone thật chạy iOS 16 trở lên rồi bấm **Run**. App có ba trang Kết nối, Thông tin và Cấu hình. Cấp quyền Bluetooth, chọn ESP32-S3 trong danh sách. App ghi nhớ thiết bị theo mặc định và tự chọn thiết bị đã nhớ gần nhất khi mở lại. Có thể chọn thiết bị khác hoặc quên thiết bị đã lưu. App hiển thị số đo và cho phép chỉnh hai ngưỡng ngay cả khi Mac tắt. Để chuyển tiếp, nhập địa chỉ HTTPS gốc của Mac, bấm **Gửi dữ liệu về MacBook** rồi giữ app mở. Địa chỉ được lưu trong cài đặt của app.
+Mở `ios/CaneRelay.xcodeproj` bằng Xcode, chọn team trong **Signing & Capabilities**, chọn iPhone thật rồi bấm **Run**. Chọn **ESP32-S3** trong tab **Kết nối**. App tự kết nối lại với thiết bị đã nhớ.
+
+#### Android 12 trở lên
+
+CaneRelay ưu tiên ESP32 đang kết nối qua GATT hoặc đã ghép đôi trong Android. Nếu chưa có thiết bị, bấm **Chọn ESP32-S3 trên Android** và chọn gậy trong hộp thoại hệ thống. Sau khi Android ghép đôi, app đăng ký nhận số đo qua GATT. Dịch vụ chạy nền với thông báo hệ thống. [Ghép đôi trên Android](https://developer.android.com/develop/connectivity/bluetooth/companion-device-pairing)
+
+Trên macOS, dùng JDK 17 hoặc 21 và cài Android SDK bằng Homebrew. Xác nhận giấy phép SDK khi được hỏi. [Android Command-line Tools](https://formulae.brew.sh/cask/android-commandlinetools) · [sdkmanager](https://developer.android.com/tools/sdkmanager)
+
+```sh
+brew install --cask android-commandlinetools
+export ANDROID_HOME="$(brew --prefix)/share/android-commandlinetools"
+sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+```
+
+Từ thư mục gốc dự án, build APK bằng Gradle Wrapper. [Build Android qua dòng lệnh](https://developer.android.com/build/building-cmdline)
+
+```sh
+cd android
+./gradlew :app:assembleDebug
+```
+
+APK nằm ở `android/app/build/outputs/apk/debug/app-debug.apk`. Để cài qua USB, bật **USB debugging** trên điện thoại, xác nhận kết nối và chạy từ thư mục `android`.
+
+```sh
+"$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
+```
 
 ## Kết nối Bluetooth trực tiếp từ Mac
 
@@ -112,7 +143,7 @@ Ngắt phiên BLE trên iPhone nếu đang chạy, rồi mở [trang kết nối
 
 - **Độ sâu gây rung** từ 4 đến 400 cm, mặc định 20 cm. Motor rung khi độ sâu vượt ngưỡng hoặc khi mất tín hiệu ToF sau khi đã lấy mốc.
 - **Vật cản gây kêu** từ 4 đến 200 cm, mặc định 50 cm. Loa kêu khi HY-SR04 đo được vật cản cách ngưỡng này trở xuống.
-- Bấm **Lưu cấu hình** trong CaneRelay hoặc dashboard để lưu hai ngưỡng. Khi nhận qua iPhone, dashboard gửi yêu cầu đến đúng thiết bị đang chuyển tiếp và xác nhận sau khi nhận lại ngưỡng đã áp dụng. iPhone có thể yêu cầu xác nhận ghép đôi BLE lần đầu; không cần nhập mã. ESP32 xác nhận kết quả ghi rồi tự khởi động lại.
+- Bấm **Lưu cấu hình** trong CaneRelay hoặc dashboard để lưu hai ngưỡng. Khi nhận qua điện thoại, dashboard gửi yêu cầu đến đúng thiết bị đang chuyển tiếp và xác nhận sau khi nhận lại ngưỡng đã áp dụng. Điện thoại có thể yêu cầu xác nhận ghép đôi BLE lần đầu. ESP32 xác nhận kết quả ghi rồi tự khởi động lại.
 - CaneRelay tự kết nối lại và đọc các ngưỡng vừa lưu. Khi dùng Web Bluetooth trực tiếp, bấm **Kết nối Bluetooth trực tiếp** để đọc lại. ESP32 bật cảnh báo và lấy mốc mặt đất mới khi khởi động.
 
 ## Dữ liệu BLE
@@ -139,4 +170,4 @@ Firmware mới gửi notification 16 byte. Các bộ nhận cập nhật vẫn h
 
 Characteristic cài đặt nhận hai số nguyên không dấu 16 bit little-endian (4 byte), theo thứ tự độ sâu gây rung và khoảng cách vật cản gây kêu. Kết quả đọc (5 byte) có một byte đầu cho trạng thái `0` chưa lưu, `1` đã lưu và sẽ khởi động lại, `2` ngưỡng không hợp lệ, `3` lỗi ghi bộ nhớ. Hai ngưỡng được lưu tại ESP32 và có hiệu lực sau khi khởi động lại.
 
-Khi chuyển tiếp, iPhone gửi nguyên gói BLE đến `POST /api/telemetry` qua Tailscale Serve, cùng UUID thiết bị trong header `X-Cane-Device-ID`. Backend xác thực tài khoản Tailscale và chỉ lắng nghe trên loopback. Mac kết nối BLE trực tiếp gửi gói đến `POST /api/local-telemetry`. Dashboard đọc trạng thái và lịch sử SQLite từ `GET /api/dashboard`. Yêu cầu cấu hình từ dashboard gửi tới `POST /api/settings` và được trả về cho CaneRelay trong phản hồi của gói đo tiếp theo. Backend đánh dấu đã áp dụng khi nhận đúng hai ngưỡng thực tế từ thiết bị đang được cấu hình.
+Khi chuyển tiếp, điện thoại gửi nguyên gói BLE đến `POST /api/telemetry` qua Tailscale Serve, cùng UUID thiết bị trong header `X-Cane-Device-ID`. Android gửi thêm `X-Cane-Platform: android` để dashboard nhận diện nguồn. Backend xác thực tài khoản Tailscale và chỉ lắng nghe trên loopback. Mac kết nối BLE trực tiếp gửi gói đến `POST /api/local-telemetry`. Dashboard đọc trạng thái và lịch sử SQLite từ `GET /api/dashboard`. Yêu cầu cấu hình từ dashboard gửi tới `POST /api/settings` và được trả về cho CaneRelay trong phản hồi của gói đo tiếp theo. Backend đánh dấu đã áp dụng khi nhận đúng hai ngưỡng thực tế từ thiết bị đang được cấu hình.

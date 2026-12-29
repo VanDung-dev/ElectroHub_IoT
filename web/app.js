@@ -115,6 +115,11 @@ function shortDevice(id) {
   return id ? `ESP32-S3 · ${id.slice(0, 8)}` : "ESP32-S3";
 }
 
+function sourceName(source) {
+  if (source === "mac") return "Mac · BLE";
+  return source === "android" ? "Android" : "iPhone";
+}
+
 function renderHistory(history) {
   const newestID = history[0]?.id ?? null;
   if (newestID === lastHistoryID && historyBody.childElementCount > 0) return;
@@ -128,7 +133,7 @@ function renderHistory(history) {
     const values = [
       dateFormatter.format(new Date(sample.receivedAt * 1000)),
       shortDevice(sample.deviceId),
-      sample.source === "mac" ? "Mac · BLE" : "iPhone",
+      sourceName(sample.source),
       reading.depth === null ? "—" : cmFormatter.format(reading.depth),
       reading.obstacle === null || reading.ultrasonicValid === false ? "—" : cmFormatter.format(reading.obstacle),
       alertStatus(reading.depthAlert, (reading.flags & 1) !== 0),
@@ -164,7 +169,7 @@ function updateDashboardSettings() {
   const values = reading?.thresholds;
   const pending = dashboardCommand?.status === "pending";
   const command = dashboardCommand?.deviceId === dashboardSample?.deviceId || pending ? dashboardCommand : null;
-  const canConfigure = dashboardSample?.source === "iphone" && dashboardSample.deviceId && values;
+  const canConfigure = ["iphone", "android"].includes(dashboardSample?.source) && dashboardSample.deviceId && values;
   fields.disabled = submitting || pending || !canConfigure;
   if (values && dashboardSample.deviceId) {
     fillThresholds(values, `${dashboardSample.deviceId}:${values.depthCm}:${values.obstacleCm}`);
@@ -175,7 +180,7 @@ function updateDashboardSettings() {
     return;
   }
   if (command?.status === "pending") {
-    settingsStatus.textContent = "Đang chờ iPhone gửi cấu hình và ESP32-S3 áp dụng…";
+    settingsStatus.textContent = "Đang chờ CaneRelay gửi cấu hình và ESP32-S3 áp dụng…";
   } else if (!canConfigure) {
     settingsStatus.textContent = "Kết nối Bluetooth trực tiếp trên Mac hoặc gửi dữ liệu từ CaneRelay để điều chỉnh ngưỡng.";
   } else if (command?.status === "applied" && command.depthCm === values.depthCm && command.obstacleCm === values.obstacleCm) {
@@ -203,7 +208,7 @@ async function refreshDashboard() {
     } else if (!directConnecting) {
       renderReadings(sampleReading(dashboardSample));
       connectionStatus.textContent = dashboardSample
-        ? dashboardSample.source === "mac" ? "Đang nhận dữ liệu Bluetooth từ Mac." : "Đang nhận dữ liệu từ iPhone."
+        ? `Đang nhận dữ liệu từ ${sourceName(dashboardSample.source)}.`
         : "Chưa có thiết bị gửi dữ liệu.";
       connectedDevice.textContent = dashboardSample ? shortDevice(dashboardSample.deviceId) : "—";
       lastSeen.textContent = dashboardSample ? dateFormatter.format(new Date(dashboardSample.receivedAt * 1000)) : "—";
