@@ -10,10 +10,31 @@ struct CaneDevice: Identifiable, Equatable {
 }
 
 final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    private static let endpoint: URL? = {
+        guard let file = Bundle.main.url(forResource: "TailscaleURL", withExtension: "txt"),
+              let value = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        let normalizedAddress: String
+        if address.lowercased().hasPrefix("https://") {
+            normalizedAddress = address
+        } else if address.contains("://") {
+            return nil
+        } else {
+            normalizedAddress = "https://\(address)"
+        }
+        guard let macURL = URL(string: normalizedAddress),
+              macURL.scheme == "https", macURL.host?.hasSuffix(".ts.net") == true,
+              macURL.user == nil, macURL.password == nil,
+              macURL.query == nil, macURL.fragment == nil,
+              macURL.path.isEmpty || macURL.path == "/" else {
+            return nil
+        }
+        return macURL.appendingPathComponent("api").appendingPathComponent("telemetry")
+    }()
+
     private var isRunning = false
-    @Published private(set) var isRelaying = false
     @Published private(set) var bluetoothStatus = "Chưa kết nối"
-    @Published private(set) var macStatus = "Chưa gửi dữ liệu"
     @Published private(set) var devices: [CaneDevice] = []
     @Published private(set) var selectedDeviceID: UUID?
     @Published private(set) var connectedDeviceID: UUID?
@@ -50,7 +71,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
     private var lastRemoteCommandID: String?
     private var pendingRemoteCommandID: String?
     private var failedRemoteCommandID: String?
-    private var endpoint: URL?
     private var upload: URLSessionDataTask?
     private var uploadID: UUID?
 
@@ -109,7 +129,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         refreshDevices()
         if let reading, now.timeIntervalSince(reading.receivedAt) > 3 {
             self.reading = nil
-            if isRelaying { macStatus = "Đang chờ số đo mới từ ESP32-S3" }
         }
     }
 
@@ -148,7 +167,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         lastRemoteCommandID = nil
         failedRemoteCommandID = nil
         clearDeviceReadings()
-        if isRelaying { macStatus = "Đang chờ ESP32-S3" }
     }
 
     func saveThresholds(_ values: AlarmThresholds) {
@@ -197,37 +215,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         }
     }
 
-    func startRelay(macAddress: String) {
-        let address = macAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedAddress: String
-        if address.lowercased().hasPrefix("https://") {
-            normalizedAddress = address
-        } else if address.contains("://") {
-            macStatus = "Dán tên máy .ts.net từ Tailscale; không cần nhập giao thức."
-            return
-        } else {
-            normalizedAddress = "https://\(address)"
-        }
-        guard let macURL = URL(string: normalizedAddress),
-              macURL.scheme == "https", macURL.host?.hasSuffix(".ts.net") == true,
-              macURL.user == nil, macURL.password == nil,
-              macURL.query == nil, macURL.fragment == nil,
-              macURL.path.isEmpty || macURL.path == "/" else {
-            macStatus = "Dán tên máy .ts.net của Mac từ Tailscale."
-            return
-        }
-        endpoint = macURL.appendingPathComponent("api").appendingPathComponent("telemetry")
-        isRelaying = true
-        macStatus = "Đang chờ gói đo từ ESP32-S3"
-    }
-
-    func stopRelay() {
-        isRelaying = false
-        endpoint = nil
-        cancelUpload()
-        macStatus = "Đã dừng chuyển tiếp"
-    }
-
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if isRunning { updateBluetoothState(central.state) }
     }
@@ -241,7 +228,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
             refreshDevices()
             cancelUpload()
             clearDeviceReadings()
-            if isRelaying { macStatus = "Đang chờ Bluetooth" }
         }
         switch state {
         case .poweredOn:
@@ -295,7 +281,6 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
         refreshDevices()
         cancelUpload()
         clearDeviceReadings()
-        if isRelaying { macStatus = "Đang chờ ESP32-S3 kết nối lại" }
         updateBluetoothState(central.state)
     }
 
@@ -351,7 +336,7 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
     }
 
     private func sendReading(_ packet: Data, deviceID: UUID) {
-        guard let endpoint, upload == nil else { return }
+        guard let endpoint = Self.endpoint, upload == nil else { return }
         var request = URLRequest(url: endpoint, timeoutInterval: 3)
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -362,27 +347,18 @@ final class RelayClient: NSObject, ObservableObject, CBCentralManagerDelegate, C
 
         let id = UUID()
         uploadID = id
-        upload = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        upload = URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.uploadID == id, self.selectedDeviceID == deviceID else { return }
                 self.upload = nil
                 self.uploadID = nil
                 if status == 204 || status == 200 {
-                    self.macStatus = "Mac đang nhận dữ liệu"
                     if self.failedRemoteCommandID == reportedFailure { self.failedRemoteCommandID = nil }
                     if status == 200, let data,
                        let command = try? JSONDecoder().decode(RemoteCommand.self, from: data) {
                         self.applyRemoteCommand(command)
                     }
-                } else if status == 401 || status == 403 {
-                    self.macStatus = "Kiểm tra hai máy đang dùng cùng tài khoản Tailscale."
-                } else if status == 503 {
-                    self.macStatus = "MacBook chưa nhận diện được tài khoản Tailscale."
-                } else if let status {
-                    self.macStatus = "Bộ nhận trên Mac trả lỗi HTTP \(status)"
-                } else if error != nil {
-                    self.macStatus = "Không tới được Mac. Kiểm tra Tailscale và bộ nhận."
                 }
             }
         }

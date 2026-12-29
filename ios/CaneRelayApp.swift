@@ -34,7 +34,6 @@ struct RelayView: View {
 
 private struct ConnectionPage: View {
     @ObservedObject var relay: RelayClient
-    @AppStorage("macAddress") private var macAddress = ""
     @AppStorage("rememberCaneOnConnect") private var rememberOnConnect = true
 
     var body: some View {
@@ -69,27 +68,6 @@ private struct ConnectionPage: View {
                     ForEach(discovered) { device in
                         deviceRow(device)
                     }
-                }
-
-                Section {
-                    TextField("Dán tên Mac từ Tailscale", text: $macAddress)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(relay.isRelaying)
-                    LabeledContent("Trạng thái", value: relay.macStatus)
-                    Button(relay.isRelaying ? "Dừng gửi dữ liệu" : "Gửi dữ liệu về MacBook") {
-                        if relay.isRelaying {
-                            relay.stopRelay()
-                        } else {
-                            relay.startRelay(macAddress: macAddress)
-                        }
-                    }
-                    .disabled(!relay.isRelaying && relay.selectedDeviceID == nil)
-                } header: {
-                    Text("MacBook · Tailscale")
-                } footer: {
-                    Text("Dán tên máy .ts.net từ Tailscale; app tự thêm HTTPS. iPhone và MacBook cần dùng cùng tài khoản Tailscale.")
                 }
             }
             .navigationTitle("Kết nối")

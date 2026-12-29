@@ -7,3 +7,5 @@
 ios/CaneRelay.xcodeproj/
 /data/telemetry.sqlite3*
 build/
+logs/
+.env

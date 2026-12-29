@@ -4,10 +4,23 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
+    info:
+      path: Info.plist
+      properties:
+        UIBackgroundModes:
+          - bluetooth-central
     sources:
       - CaneRelayApp.swift
       - RelayClient.swift
       - TelemetryReading.swift
+    postBuildScripts:
+      - name: Configure Tailscale URL
+        inputFiles:
+          - $(SRCROOT)/.env
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/TailscaleURL.txt
+        script: |
+          sed -n 's/^[[:space:]]*TAILSCALE_URL[[:space:]]*=//p' "$SCRIPT_INPUT_FILE_0" > "$SCRIPT_OUTPUT_FILE_0"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.electrohub.canerelay
