@@ -11,7 +11,7 @@
     body { margin: 0; padding: clamp(1rem, 4vw, 2.5rem); }
     main { max-width: 66rem; margin-inline: auto; }
     h1 { margin: 0 0 1.5rem; font-size: clamp(1.5rem, 4vw, 2.25rem); }
-    .dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "connection current" "settings current" "history history"; gap: 1rem; align-items: start; }
+    .dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "connection current" "settings current" "alerts alerts" "history history"; gap: 1rem; align-items: start; }
     section { padding: 1.15rem; border: 1px solid #dce2dc; border-radius: .45rem; background: #fff; }
     h2 { margin: 0 0 .8rem; font-size: 1.15rem; }
     h3 { margin: 1rem 0 .3rem; font-size: .95rem; color: #526057; }
@@ -29,13 +29,19 @@
     #connection-card { grid-area: connection; }
     #current-card { grid-area: current; }
     #settings-card { grid-area: settings; }
+    #alerts-card { grid-area: alerts; }
+    #alert-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .75rem; }
+    #alert-counts > div { display: block; background: #f3f6f3; border-radius: .35rem; padding: .8rem; }
+    #alert-counts dd { text-align: left; font-size: 1.55rem; margin-top: .3rem; }
+    #alert-counts small { display: block; font-weight: 400; color: #526057; }
+    #alert-pages { display: flex; gap: .6rem; margin-top: .8rem; }
     #history-card { grid-area: history; }
     .table-scroll { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; font-variant-numeric: tabular-nums; }
     th, td { padding: .6rem .45rem; border-bottom: 1px solid #e8ece8; white-space: nowrap; }
     th { color: #526057; font-weight: 600; }
     [hidden] { display: none !important; }
-    @media (max-width: 680px) { .dashboard { grid-template-columns: 1fr; grid-template-areas: "connection" "current" "settings" "history"; } }
+    @media (max-width: 680px) { .dashboard { grid-template-columns: 1fr; grid-template-areas: "connection" "current" "settings" "alerts" "history"; } }
   </style>
 </head>
 <body>
@@ -66,6 +72,7 @@
         <h3>HY-SR04 · Vật cản</h3>
         <dl>
           <div><dt>Khoảng cách</dt><dd id="distance">—</dd></div>
+          <div><dt>Phân loại vật cản</dt><dd id="obstacle-range">—</dd></div>
           <div><dt>Ngưỡng còi</dt><dd id="obstacle-threshold">—</dd></div>
           <div><dt>Cảm biến</dt><dd id="ultrasonic">—</dd></div>
           <div><dt>Cảnh báo loa</dt><dd id="obstacle-alert">—</dd></div>
@@ -91,8 +98,29 @@
         <p id="settings-status" role="status">Kết nối ESP32-S3 để đọc các ngưỡng đang dùng.</p>
       </section>
 
+      <section id="alerts-card" aria-labelledby="alerts-heading" hidden>
+        <h2 id="alerts-heading">Lịch sử cảnh báo</h2>
+        <dl id="alert-counts">
+          <div><dt>Vật cản gần</dt><dd><span id="near-total">—</span> lần<small id="near-recent"></small></dd></div>
+          <div><dt>Vật cản xa</dt><dd><span id="far-total">—</span> lần<small id="far-recent"></small></dd></div>
+          <div><dt>Độ sâu</dt><dd><span id="depth-total">—</span> lần<small id="depth-recent"></small></dd></div>
+        </dl>
+        <p class="hint">Mỗi đợt tính một lần theo số đo lúc bắt đầu cảnh báo. Vật cản gần khi khoảng cách ≤ ½ ngưỡng còi, xa khi vượt mức này.</p>
+        <p id="alerts-status" role="status">Đang tải lịch sử cảnh báo…</p>
+        <div class="table-scroll" id="alerts-table" hidden>
+          <table>
+            <thead><tr><th>Thời gian</th><th>Loại cảnh báo</th><th>Số đo (cm)</th><th>Ngưỡng (cm)</th><th>Thiết bị</th><th>Nguồn</th></tr></thead>
+            <tbody id="alerts"></tbody>
+          </table>
+        </div>
+        <div id="alert-pages">
+          <button id="alerts-latest" type="button" hidden>Mới nhất</button>
+          <button id="alerts-older" type="button" hidden>Cũ hơn</button>
+        </div>
+      </section>
+
       <section id="history-card" aria-labelledby="history-heading" hidden>
-        <h2 id="history-heading">Bảng lịch sử</h2>
+        <h2 id="history-heading">Lịch sử số đo</h2>
         <p id="history-status" class="hint">Chưa có dữ liệu trong SQLite.</p>
         <div class="table-scroll">
           <table>

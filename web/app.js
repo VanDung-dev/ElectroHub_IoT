@@ -20,7 +20,7 @@ const connectedDevice = document.querySelector("#connected-device");
 const lastSeen = document.querySelector("#last-seen");
 const historyBody = document.querySelector("#history");
 const historyStatus = document.querySelector("#history-status");
-const readingIDs = ["depth", "depth-threshold", "sensor", "depth-alert", "distance", "obstacle-threshold", "ultrasonic", "obstacle-alert", "system", "motor-output", "buzzer-output", "tft", "battery"];
+const readingIDs = ["depth", "depth-threshold", "sensor", "depth-alert", "distance", "obstacle-range", "obstacle-threshold", "ultrasonic", "obstacle-alert", "system", "motor-output", "buzzer-output", "tft", "battery"];
 const cmFormatter = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const dateFormatter = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -90,6 +90,9 @@ function renderReadings(reading) {
   setText("depth", formatDistance(reading.depth));
   setText("depth-threshold", reading.thresholds ? `${reading.thresholds.depthCm} cm` : "Firmware cũ");
   setText("distance", formatDistance(reading.obstacle, reading.ultrasonicValid));
+  const validObstacle = reading.ultrasonicValid && reading.obstacle !== null && reading.thresholds;
+  const range = validObstacle && reading.obstacle * 2 <= reading.thresholds.obstacleCm ? "Gần" : "Xa";
+  setText("obstacle-range", validObstacle ? range : "—");
   setText("obstacle-threshold", reading.thresholds ? `${reading.thresholds.obstacleCm} cm` : "Firmware cũ");
   setText("depth-alert", alertStatus(reading.depthAlert, enabled));
   setText("obstacle-alert", alertStatus(reading.obstacleAlert, enabled));
@@ -120,6 +123,16 @@ function sourceName(source) {
   return source === "android" ? "Android" : "iPhone";
 }
 
+function appendRow(body, values) {
+  const row = document.createElement("tr");
+  for (const value of values) {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    row.append(cell);
+  }
+  body.append(row);
+}
+
 function renderHistory(history) {
   const newestID = history[0]?.id ?? null;
   if (newestID === lastHistoryID && historyBody.childElementCount > 0) return;
@@ -129,8 +142,7 @@ function renderHistory(history) {
   for (const sample of history) {
     const reading = sampleReading(sample);
     if (!reading) continue;
-    const row = document.createElement("tr");
-    const values = [
+    appendRow(historyBody, [
       dateFormatter.format(new Date(sample.receivedAt * 1000)),
       shortDevice(sample.deviceId),
       sourceName(sample.source),
@@ -138,13 +150,52 @@ function renderHistory(history) {
       reading.obstacle === null || reading.ultrasonicValid === false ? "—" : cmFormatter.format(reading.obstacle),
       alertStatus(reading.depthAlert, (reading.flags & 1) !== 0),
       alertStatus(reading.obstacleAlert, (reading.flags & 1) !== 0),
-    ];
-    for (const value of values) {
-      const cell = document.createElement("td");
-      cell.textContent = value;
-      row.append(cell);
+    ]);
+  }
+}
+
+const alertLabels = { near: "Vật cản gần", far: "Vật cản xa", depth: "Độ sâu" };
+const alertsBody = document.getElementById("alerts");
+const latestAlerts = document.getElementById("alerts-latest");
+const olderAlerts = document.getElementById("alerts-older");
+let nextBefore = null;
+let alertsTimer;
+let loadingAlerts = false;
+
+async function loadAlerts(before = null) {
+  if (loadingAlerts) return;
+  clearTimeout(alertsTimer);
+  loadingAlerts = true;
+  try {
+    const url = before ? `/api/alerts?before=${before}` : "/api/alerts";
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error("Alerts unavailable");
+    const { counts, events, nextBefore: cursor } = await response.json();
+    for (const kind of Object.keys(alertLabels)) {
+      setText(`${kind}-total`, counts[kind].total);
+      setText(`${kind}-recent`, `${counts[kind].last24h} lần trong 24 giờ qua`);
     }
-    historyBody.append(row);
+    alertsBody.replaceChildren();
+    for (const event of events) {
+      appendRow(alertsBody, [
+        dateFormatter.format(new Date(event.receivedAt * 1000)),
+        alertLabels[event.kind],
+        event.distanceCm === null ? "—" : cmFormatter.format(event.distanceCm),
+        event.thresholdCm,
+        shortDevice(event.deviceId),
+        sourceName(event.source),
+      ]);
+    }
+    nextBefore = cursor;
+    latestAlerts.hidden = !before;
+    olderAlerts.hidden = !nextBefore;
+    document.getElementById("alerts-table").hidden = !events.length;
+    setText("alerts-status", events.length ? "" : "Chưa có cảnh báo nào được ghi.");
+  } catch (error) {
+    setText("alerts-status", "Không tải được lịch sử cảnh báo.");
+  } finally {
+    loadingAlerts = false;
+    if (!before) alertsTimer = setTimeout(loadAlerts, 5000);
   }
 }
 
@@ -423,6 +474,10 @@ if (dashboard) {
     connectButton.textContent = "Kết nối Bluetooth trực tiếp";
   }
   document.getElementById("history-card").hidden = false;
+  document.getElementById("alerts-card").hidden = false;
+  latestAlerts.addEventListener("click", () => loadAlerts());
+  olderAlerts.addEventListener("click", () => loadAlerts(nextBefore));
+  loadAlerts();
   refreshDashboard();
 } else {
   if (relayFromIPhone) {

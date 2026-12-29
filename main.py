@@ -10,16 +10,16 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from telemetry_store import TelemetryStore
+from telemetry_store import MAX_SAMPLE_AGE, TelemetryStore
 
 
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 TELEMETRY_PATH = "/api/telemetry"
+ALERTS_PATH = "/api/alerts"
 LOCAL_TELEMETRY_PATH = "/api/local-telemetry"
 PACKET_SIZES = (5, 12, 16, 17)
-MAX_SAMPLE_AGE = 3
 COMMAND_TIMEOUT = 120
 DATABASE_PATH = Path(__file__).resolve().parent / "data" / "telemetry.sqlite3"
 ASSETS = {
@@ -153,7 +153,8 @@ class RelayHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path == "/iphone":
             self.send_response(HTTPStatus.PERMANENT_REDIRECT)
             self.send_header("Location", "/")
@@ -166,6 +167,19 @@ class RelayHandler(BaseHTTPRequestHandler):
                 self.reply(HTTPStatus.NO_CONTENT)
             else:
                 self.reply(HTTPStatus.OK, packet)
+            return
+        if path == ALERTS_PATH:
+            if not self.is_dashboard_owner():
+                self.reply(HTTPStatus.FORBIDDEN)
+                return
+            query = parse_qs(url.query, keep_blank_values=True)
+            before = query.get("before", [None])[0]
+            if before is not None:
+                if not before.isascii() or not before.isdigit() or len(before) > 18 or int(before) == 0:
+                    self.reply(HTTPStatus.BAD_REQUEST)
+                    return
+                before = int(before)
+            self.json_reply(HTTPStatus.OK, self.server.store.alerts(before))
             return
         if path == "/api/dashboard":
             self.json_reply(HTTPStatus.OK, self.server.dashboard())
@@ -233,11 +247,20 @@ class RelayHandler(BaseHTTPRequestHandler):
         else:
             self.reply(HTTPStatus.NO_CONTENT)
 
+    def is_local_host(self):
+        port = self.server.server_port
+        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def is_dashboard_owner(self):
+        local = self.is_local_host() and not any(
+            name.lower().startswith(("tailscale-", "x-forwarded-")) for name in self.headers
+        )
+        return local or self.server.authorize(self.headers.get("Tailscale-User-Login")) == HTTPStatus.OK
+
     def is_local_browser(self):
         origin = self.headers.get("Origin", "")
         host = self.headers.get("Host", "")
-        local_hosts = (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
-        return host in local_hosts and origin == f"http://{host}"
+        return self.is_local_host() and origin == f"http://{host}"
 
     def post_settings(self):
         origin = self.headers.get("Origin", "")
@@ -276,7 +299,8 @@ class RelayHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def log_request(self, code="-", size="-"):
-        if getattr(self, "path", "") not in (TELEMETRY_PATH, LOCAL_TELEMETRY_PATH, "/api/dashboard") or code not in (HTTPStatus.OK, HTTPStatus.NO_CONTENT):
+        paths = (TELEMETRY_PATH, LOCAL_TELEMETRY_PATH, ALERTS_PATH, "/api/dashboard")
+        if getattr(self, "path", "") not in paths or code not in (HTTPStatus.OK, HTTPStatus.NO_CONTENT):
             super().log_request(code, size)
 
 
