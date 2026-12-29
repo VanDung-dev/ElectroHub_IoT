@@ -5,6 +5,9 @@
 .vscode/ipch
 .idea/
 ios/CaneRelay.xcodeproj/
+android/.gradle/
+android/.kotlin/
+android/local.properties
 /data/telemetry.sqlite3*
 build/
 logs/
