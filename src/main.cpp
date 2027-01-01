@@ -11,23 +11,32 @@
 #include "ble_telemetry.h"
 
 // =====================================================
-// ESP32-S3 + VL53L1X + HY-SR04 + TFT ST7789 1.54" + MOTOR + BUZZER + NUT
+// ESP32-S3 + VL53L1X + 3x HY-SR04 + TFT ST7789 1.54" + MOTOR + BUZZER + NUT
 //
 // VL53L1X : SDA 8, SCL 9, huong XUONG DAT -> MOTOR
-// HY-SR04 : TRIG 15, ECHO 16 (cau phan ap 5V->3.3V) -> BUZZER
+// SR04 truoc: TRIG 15, ECHO 16 -> BUZZER
+// SR04 trai : TRIG 20, ECHO 21 -> BUZZER
+// SR04 phai : TRIG 47, ECHO 48 -> BUZZER
+// CA 3 chan ECHO deu phai qua cau phan ap 5V->3.3V
 // TFT     : SCL 12, SDA 11, DC 13, RES 14, CS 10 (neu co), BLK 6
-// Motor   : GPIO 4 | Buzzer thu dong: GPIO 5 | Nut: GPIO 7 <-> GND (bam: tat / bat may)
+// Motor   : GPIO 4 | Buzzer thu dong truoc: GPIO 5, trai: GPIO 41, phai: GPIO 42 | Nut: GPIO 7 <-> GND (bam: tat / bat may)
 // Pin     : BAT+ -> 100k -> GPIO 1 -> 100k -> GND (pin Li-ion/LiPo 1 cell)
 // =====================================================
 
 #define SDA_PIN       8
 #define SCL_PIN       9
 #define MOTOR_PIN     4
-#define BUZZER_PIN    5
+#define BUZZER_PIN    5   // loa TRUOC
+#define BUZZER_L_PIN  41  // loa TRAI
+#define BUZZER_R_PIN  42  // loa PHAI
 #define BUTTON_PIN    7
 #define BAT_PIN       1
 #define US_TRIG_PIN   15
 #define US_ECHO_PIN   16
+#define US_L_TRIG_PIN 20
+#define US_L_ECHO_PIN 21
+#define US_R_TRIG_PIN 47
+#define US_R_ECHO_PIN 48
 #define TFT_CS        10
 #define TFT_MOSI      11
 #define TFT_SCK       12
@@ -42,10 +51,9 @@ DistanceSettings distanceSettings;
 const uint32_t MOTOR_FREQ     = 20000;
 const uint8_t  PWM_BITS       = 8;
 const uint8_t  MOTOR_CHANNEL  = 0;
-const uint8_t  BUZZER_CHANNEL = 4;
 
 const uint32_t SENSOR_PERIOD_MS    = 60;
-const uint32_t US_PERIOD_MS        = 80;
+const uint32_t US_PERIOD_MS        = 50;    // moi lan chi do 1 cam bien (tranh nhieu cheo)
 const uint32_t REPORT_PERIOD_MS    = 250;
 const uint32_t DEBOUNCE_MS         = 50;
 const uint32_t BUTTON_COOLDOWN_MS  = 350;
@@ -54,7 +62,11 @@ const uint32_t US_PULSE_TIMEOUT_US = 12000; // ~200 cm
 const uint8_t  MAX_BAD_READS       = 4;
 
 const uint8_t MOTOR_ALERT_POWER = 255;
-const uint16_t OBSTACLE_TONE_HZ = 1000;
+
+// ---------------- Loa: 0 = truoc, 1 = trai, 2 = phai (cung thu tu cam bien) ----------------
+const uint16_t BEEP_HZ = 1000;
+const uint8_t  BUZZER_PINS[3]     = {BUZZER_PIN, BUZZER_L_PIN, BUZZER_R_PIN};
+const uint8_t  BUZZER_CHANNELS[3] = {4, 6, 2}; // chi dung cho core 2.x
 
 // Pin: he so cau phan ap (100k + 100k = 2.0). Chinh neu lech so voi dong ho do
 const float    BAT_DIVIDER   = 2.0f;
@@ -76,12 +88,19 @@ bool depthAlert    = false;
 bool obstacleAlert = false;
 
 float tofDistanceCm = -1.0f; // VL53L1X
-float usDistanceCm  = -1.0f; // HY-SR04
+float usDistanceCm  = -1.0f; // HY-SR04 truoc
+
+// Thu tu: 0 = truoc, 1 = trai, 2 = phai
+const uint8_t US_COUNT = 3;
+const uint8_t US_TRIG[US_COUNT] = {US_TRIG_PIN, US_L_TRIG_PIN, US_R_TRIG_PIN};
+const uint8_t US_ECHO[US_COUNT] = {US_ECHO_PIN, US_L_ECHO_PIN, US_R_ECHO_PIN};
+float   sideCm[US_COUNT]  = {-1.0f, -1.0f, -1.0f};
+uint8_t sideBad[US_COUNT] = {0, 0, 0};
+uint8_t obstacleMask = 0; // huong nao dang co vat can
 
 const float groundCm = 0.0f; // khong dung moc (giu lai de gui BLE)
 
 uint8_t badReads   = 0;
-uint8_t usBadReads = 0;
 
 uint32_t lastSensorMs       = 0;
 uint32_t lastUsMs           = 0;
@@ -109,13 +128,15 @@ bool setupMotorPWM() {
 }
 
 bool setupBuzzerPWM() {
+  for (int i = 0; i < 3; i++) {
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-  return ledcAttach(BUZZER_PIN, 2000, 8);
+    if (!ledcAttach(BUZZER_PINS[i], BEEP_HZ, 8)) return false;
 #else
-  if (ledcSetup(BUZZER_CHANNEL, 2000, 8) <= 0) return false;
-  ledcAttachPin(BUZZER_PIN, BUZZER_CHANNEL);
-  return true;
+    if (ledcSetup(BUZZER_CHANNELS[i], BEEP_HZ, 8) <= 0) return false;
+    ledcAttachPin(BUZZER_PINS[i], BUZZER_CHANNELS[i]);
 #endif
+  }
+  return true;
 }
 
 void setMotors(uint8_t power) {
@@ -127,33 +148,65 @@ void setMotors(uint8_t power) {
 #endif
 }
 
-void buzzerTone(uint32_t frequency) {
+// Bat/tat rieng 1 loa
+void setSpeaker(uint8_t i, bool on) {
   if (!buzzerReady) return;
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-  if (frequency == 0) ledcWrite(BUZZER_PIN, 0);
-  else ledcWriteTone(BUZZER_PIN, frequency);
+  ledcWrite(BUZZER_PINS[i], on ? 128 : 0);
 #else
-  if (frequency == 0) ledcWrite(BUZZER_CHANNEL, 0);
-  else ledcWriteTone(BUZZER_CHANNEL, frequency);
+  ledcWrite(BUZZER_CHANNELS[i], on ? 128 : 0);
 #endif
 }
 
 void stopAlarm() {
   setMotors(0);
-  buzzerTone(0);
+  for (int i = 0; i < 3; i++) setSpeaker(i, false);
   depthAlert = false;
   obstacleAlert = false;
+  obstacleMask = 0;
 }
 
-void updateAlarms(bool newDepthAlert, bool newObstacleAlert) {
-  if (newDepthAlert != depthAlert) {
-    depthAlert = newDepthAlert;
-    setMotors(depthAlert ? MOTOR_ALERT_POWER : 0);
+void updateDepthAlarm(bool newDepthAlert) {
+  if (newDepthAlert == depthAlert) return;
+  depthAlert = newDepthAlert;
+  setMotors(depthAlert ? MOTOR_ALERT_POWER : 0);
+}
+
+// ---------------- Nhip bip 2 loa hong (chinh tai day) ----------------
+const uint16_t SIDE_BEEP_MS   = 80;   // do dai 1 tieng "tit"
+const uint16_t SIDE_NEAR_MS   = 350;  // chu ky khi rat gan (keu don)
+const uint16_t SIDE_FAR_MS    = 900;  // chu ky khi vua vao nguong (keu thua)
+const float    SIDE_NEAR_CM   = 8.0f;
+
+// Cang gan thi chu ky cang ngan
+uint32_t sidePeriod(float cm) {
+  const float range = distanceSettings.obstacleCm - SIDE_NEAR_CM;
+  if (range <= 0) return SIDE_NEAR_MS;
+  const float k = constrain((cm - SIDE_NEAR_CM) / range, 0.0f, 1.0f);
+  return SIDE_NEAR_MS + (uint32_t)(k * (SIDE_FAR_MS - SIDE_NEAR_MS));
+}
+
+// Loa truoc: keu lien tuc. Trai: "tit". Phai: "tit-tit". Moi loa xu ly rieng
+void updateBuzzers(uint8_t mask) {
+  static uint32_t start[3]   = {0, 0, 0};
+  const uint32_t now = millis();
+
+  for (int i = 0; i < 3; i++) {
+    const bool alert = mask & (1 << i);
+    bool on = alert;
+
+    if (alert && i > 0) {
+      // Vua phat hien thi keu ngay, sau do lap theo khoang cach
+      if (!(obstacleMask & (1 << i)) || now - start[i] >= sidePeriod(sideCm[i])) start[i] = now;
+      const uint32_t t = now - start[i];
+      on = t < SIDE_BEEP_MS;
+      if (i == 2) on = on || (t >= 2 * SIDE_BEEP_MS && t < 3 * SIDE_BEEP_MS); // tieng thu 2
+    }
+
+    setSpeaker(i, on);
   }
-  if (newObstacleAlert != obstacleAlert) {
-    obstacleAlert = newObstacleAlert;
-    buzzerTone(obstacleAlert ? OBSTACLE_TONE_HZ : 0);
-  }
+  obstacleMask = mask;
+  obstacleAlert = mask != 0;
 }
 
 // ---------------- Pin ----------------
@@ -204,14 +257,14 @@ void initTFT() {
   tft.setCursor(8, 96);
   tft.print("DO SAU (VL53L1X)");
   tft.setCursor(8, 180);
-  tft.print("VAT CAN (HY-SR04)");
+  tft.print("TRAI  TRUOC  PHAI");
 
   tftReady = true;
 }
 
 // Chi ve lai khi noi dung thay doi (tranh nhay man, tranh cham loop)
 void printLine(uint8_t id, int y, uint8_t size, uint16_t color, const char *text) {
-  static char shown[4][24];
+  static char shown[3][24];
   if (strcmp(shown[id], text) == 0) return;
   snprintf(shown[id], sizeof(shown[id]), "%s", text);
 
@@ -244,6 +297,29 @@ void formatCm(char *buf, size_t len, float cm) {
   else snprintf(buf, len, "%.1f cm", cm);
 }
 
+// 3 cot khoang cach: trai | truoc | phai (cm)
+void drawObstacles() {
+  static char shown[US_COUNT][8];
+  static const uint8_t  order[US_COUNT] = {1, 0, 2};
+  static const int      x[US_COUNT]     = {8, 88, 168};
+
+  for (int col = 0; col < US_COUNT; col++) {
+    const uint8_t i = order[col];
+    const bool alert = obstacleMask & (1 << i);
+    char value[5], key[8];
+    if (sideCm[i] < 0) snprintf(value, sizeof(value), "---");
+    else snprintf(value, sizeof(value), "%.0f", sideCm[i]);
+    snprintf(key, sizeof(key), "%d%s", alert, value);
+    if (strcmp(shown[col], key) == 0) continue;
+    strcpy(shown[col], key);
+
+    tft.setTextSize(3);
+    tft.setTextColor(alert ? ST77XX_ORANGE : ST77XX_WHITE, ST77XX_BLACK);
+    tft.setCursor(x[col], 208);
+    tft.printf("%-3s", value);
+  }
+}
+
 void updateTFT() {
   if (!tftReady) return;
   drawBattery();
@@ -263,11 +339,10 @@ void updateTFT() {
   formatCm(buf, sizeof(buf), tofDistanceCm);
   printLine(1, 120, 3, ST77XX_WHITE, buf);
 
-  snprintf(buf, sizeof(buf), "Rung khi > %ucm", static_cast<unsigned>(distanceSettings.depthCm));
+  snprintf(buf, sizeof(buf), "Rung khi >= %ucm", static_cast<unsigned>(distanceSettings.depthCm));
   printLine(2, 150, 2, ST77XX_WHITE, buf);
 
-  formatCm(buf, sizeof(buf), usDistanceCm);
-  printLine(3, 208, 3, ST77XX_WHITE, buf);
+  drawObstacles();
 }
 
 // ---------------- Phat hien ho sau ----------------
@@ -276,7 +351,7 @@ bool depthWarning() {
   if (badReads >= MAX_BAD_READS) return true; // mat tin hieu: canh bao rung
   if (!lastRangeValid) return depthAlert; // keep an active warning through invalid samples
   if (depthAlert) return tofDistanceCm >= distanceSettings.depthCm;
-  return tofDistanceCm > distanceSettings.depthCm;
+  return tofDistanceCm >= distanceSettings.depthCm;
 }
 
 // ---------------- Tat may (ngu sau) ----------------
@@ -291,6 +366,8 @@ void releasePins() {
   gpio_deep_sleep_hold_dis();
   gpio_hold_dis((gpio_num_t)MOTOR_PIN);
   gpio_hold_dis((gpio_num_t)BUZZER_PIN);
+  gpio_hold_dis((gpio_num_t)BUZZER_L_PIN);
+  gpio_hold_dis((gpio_num_t)BUZZER_R_PIN);
   gpio_hold_dis((gpio_num_t)TFT_BLK);
   gpio_hold_dis((gpio_num_t)TFT_RST);
   rtc_gpio_deinit((gpio_num_t)BUTTON_PIN);
@@ -308,12 +385,18 @@ void powerOff() {
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcDetach(MOTOR_PIN);
   ledcDetach(BUZZER_PIN);
+  ledcDetach(BUZZER_L_PIN);
+  ledcDetach(BUZZER_R_PIN);
 #else
   ledcDetachPin(MOTOR_PIN);
   ledcDetachPin(BUZZER_PIN);
+  ledcDetachPin(BUZZER_L_PIN);
+  ledcDetachPin(BUZZER_R_PIN);
 #endif
   holdPin(MOTOR_PIN, LOW);
   holdPin(BUZZER_PIN, LOW);
+  holdPin(BUZZER_L_PIN, LOW);
+  holdPin(BUZZER_R_PIN, LOW);
   holdPin(TFT_BLK, LOW);
   holdPin(TFT_RST, HIGH);
   gpio_deep_sleep_hold_en();
@@ -386,25 +469,29 @@ void readToF() {
 }
 
 void readUltrasonic() {
+  static uint8_t i = 0; // cam bien den luot
   uint32_t now = millis();
   if (now - lastUsMs < US_PERIOD_MS) return;
   lastUsMs = now;
 
-  digitalWrite(US_TRIG_PIN, LOW);
+  digitalWrite(US_TRIG[i], LOW);
   delayMicroseconds(2);
-  digitalWrite(US_TRIG_PIN, HIGH);
+  digitalWrite(US_TRIG[i], HIGH);
   delayMicroseconds(10);
-  digitalWrite(US_TRIG_PIN, LOW);
+  digitalWrite(US_TRIG[i], LOW);
 
-  uint32_t duration = pulseIn(US_ECHO_PIN, HIGH, US_PULSE_TIMEOUT_US);
+  uint32_t duration = pulseIn(US_ECHO[i], HIGH, US_PULSE_TIMEOUT_US);
 
   if (duration > 115 && duration < US_PULSE_TIMEOUT_US) {
-    usBadReads = 0;
-    usDistanceCm = (duration * 0.0343f) / 2.0f;
+    sideBad[i] = 0;
+    sideCm[i] = (duration * 0.0343f) / 2.0f;
   } else {
-    if (usBadReads < 255) usBadReads++;
-    if (usBadReads >= MAX_BAD_READS) usDistanceCm = -1.0f;
+    if (sideBad[i] < 255) sideBad[i]++;
+    if (sideBad[i] >= MAX_BAD_READS) sideCm[i] = -1.0f;
   }
+
+  if (i == 0) usDistanceCm = sideCm[0]; // cam bien truoc, dung cho BLE
+  i = (i + 1) % US_COUNT;
 }
 
 // ---------------- Setup ----------------
@@ -418,9 +505,11 @@ void setup() {
   pinMode(TFT_BLK, OUTPUT);
   digitalWrite(TFT_BLK, LOW);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-  pinMode(US_TRIG_PIN, OUTPUT);
-  pinMode(US_ECHO_PIN, INPUT);
-  digitalWrite(US_TRIG_PIN, LOW);
+  for (int i = 0; i < US_COUNT; i++) {
+    pinMode(US_TRIG[i], OUTPUT);
+    pinMode(US_ECHO[i], INPUT);
+    digitalWrite(US_TRIG[i], LOW);
+  }
 
   initTFT();
   digitalWrite(TFT_BLK, HIGH);
@@ -433,11 +522,14 @@ void setup() {
 
   // Tu kiem tra phan cung: rung + keu 0.4 giay
   setMotors(220);
-  buzzerTone(1500);
+  for (int i = 0; i < 3; i++) setSpeaker(i, true);
   delay(400);
   stopAlarm();
 
   distanceSettings = loadDistanceSettings();
+  // Nguong co dinh (ghi de gia tri luu tu app BLE). Xoa 2 dong nay neu muon chinh bang app
+  distanceSettings.obstacleCm = 20; // truoc, trai, phai: <= 20 cm thi keu
+  distanceSettings.depthCm    = 20; // VL53L1X do duoc >= 20 cm thi rung
 
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(400000);
@@ -474,11 +566,15 @@ void loop() {
   readToF();
   readUltrasonic();
 
-  const bool ultrasonicValid = usDistanceCm > 0 && usBadReads == 0;
-  const bool newDepthAlert = systemEnabled && depthWarning();
-  const bool newObstacleAlert = systemEnabled && ultrasonicValid &&
-                                usDistanceCm <= distanceSettings.obstacleCm;
-  updateAlarms(newDepthAlert, newObstacleAlert);
+  uint8_t mask = 0;
+  for (int i = 0; i < US_COUNT; i++) {
+    // bit 0 = truoc, bit 1 = trai, bit 2 = phai. Mat 1-3 lan doc thi giu trang thai cu
+    if (systemEnabled && sideCm[i] > 0 && sideCm[i] <= distanceSettings.obstacleCm)
+      mask |= 1 << i;
+  }
+  const bool ultrasonicValid = usDistanceCm > 0 && sideBad[0] == 0;
+  updateDepthAlarm(systemEnabled && depthWarning());
+  updateBuzzers(mask);
 
   uint32_t now = millis();
   if (now - lastReportMs < REPORT_PERIOD_MS) return;
@@ -512,7 +608,7 @@ void loop() {
                       power, batteryPercent, status);
 
   // -1.0 = khong doc duoc
-  Serial.printf("System: %s | VL53L1X: %.1f cm | HY-SR04: %.1f cm | Rung: %s | Coi: %s\n",
-                systemEnabled ? "ON" : "OFF", tofDistanceCm, usDistanceCm,
+  Serial.printf("System: %s | VL53L1X: %.1f | Truoc: %.1f | Trai: %.1f | Phai: %.1f cm | Rung: %s | Coi: %s\n",
+                systemEnabled ? "ON" : "OFF", tofDistanceCm, sideCm[0], sideCm[1], sideCm[2],
                 depthAlert ? "ON" : "OFF", obstacleAlert ? "ON" : "OFF");
 }
